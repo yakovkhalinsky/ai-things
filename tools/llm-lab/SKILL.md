@@ -110,8 +110,16 @@ rather than tuning flags.
   Suggest `OLLAMA_KEEP_ALIVE=30m`.
 - **"It fits but swaps."** File size + OS overhead + context KV cache is the real budget.
   Reduce `num_ctx` before blaming the model.
-- **WSL is a second Ollama.** `localhost:11434` inside WSL is a different server from the
-  Windows one. Point the client at the host IP, or install once and proxy.
+- **"My model disappeared" is usually a routing bug, not data loss.** If Ollama also runs
+  inside WSL, `wslrelay.exe` binds `127.0.0.1:11434` on the Windows side and shadows the
+  Windows server (which listens on `::`). The CLI then queries the Linux server and lists
+  *its* models. Diagnose before rebuilding anything: compare
+  `(Invoke-RestMethod http://127.0.0.1:11434/api/version).version` with
+  `ollama --version`, and check for two listeners with
+  `Get-NetTCPConnection -LocalPort 11434`. The Windows server is still reachable at the WSL
+  host IP and at `127.0.0.2`; freeing the port is `Stop-Process -Name wslrelay`, or give
+  the Linux server `OLLAMA_HOST=127.0.0.1:11435` in a systemd drop-in. Always confirm the
+  model exists on the right server before suggesting a re-download.
 
 ## Abliteration
 

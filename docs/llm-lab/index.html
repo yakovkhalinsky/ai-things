@@ -176,9 +176,14 @@ FROM /path/to/mmproj-model-BF16.gguf</code></pre>
                     <li><strong>Cold load is expensive</strong> — 33 GB is 20–30 s from an
                         NVMe. <code>OLLAMA_KEEP_ALIVE=30m</code> stops you paying it every
                         prompt.</li>
-                    <li><strong>WSL is a second server.</strong> <code>localhost:11434</code>
-                        inside WSL is a Linux Ollama, not the Windows one; two servers, one
-                        GPU.</li>
+                    <li><strong>"My model disappeared" is usually a routing bug.</strong>
+                        If Ollama also runs inside WSL, <code>wslrelay.exe</code> binds
+                        <code>127.0.0.1:11434</code> on the Windows side and shadows the
+                        Windows server, which only listens on <code>::</code> — the CLI then
+                        lists the Linux models instead. Compare
+                        <code>/api/version</code> with <code>ollama --version</code>, check
+                        for two listeners, and confirm the model exists before rebuilding
+                        anything.</li>
                 </ul>
 
                 <h2>Abliteration</h2>

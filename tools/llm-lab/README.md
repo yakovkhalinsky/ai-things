@@ -86,9 +86,19 @@ Two things in there are load-bearing:
   so you are not paying it every prompt.
 - **Windows binds `::`** even when `OLLAMA_HOST=127.0.0.1` is set — check with
   `Get-NetTCPConnection -LocalPort 11434` if LAN exposure matters.
-- **WSL is a separate server.** `localhost:11434` inside WSL hits a Linux Ollama installed
-  there, not the Windows one; the Windows server is at
-  `$(ip route | awk '/default/{print $3}'):11434`. Two servers, one GPU: never load a big
+- **WSL can steal `localhost:11434`.** With Ollama installed inside WSL as a systemd
+  service, WSL's port relay (`wslrelay.exe`) binds `127.0.0.1:11434` on the Windows side
+  and shadows the Windows server, which only listens on `::`. The symptom looks exactly
+  like data loss: `ollama list` returns the *Linux* models, and your models appear to have
+  vanished. Check `(Invoke-RestMethod http://127.0.0.1:11434/api/version).version` — the
+  WSL build is usually a different version — and `Get-NetTCPConnection -LocalPort 11434`,
+  which shows two listeners (`::` and `127.0.0.1`). Remedies, cheapest first:
+  `Stop-Process -Name wslrelay` (frees the port until WSL starts a service again); give the
+  Linux server its own port (`Environment="OLLAMA_HOST=127.0.0.1:11435"` in a systemd
+  drop-in); `sudo systemctl disable --now ollama`; or set `localhostForwarding=false` in
+  `.wslconfig` and `wsl --shutdown`. The Windows server is always reachable at the WSL
+  host IP (`$(ip route | awk '/default/{print $3}')`) and at `127.0.0.2`, because its
+  dual-stack socket accepts any local IPv4 address. Two servers, one GPU: never load a big
   model in both at once.
 
 ## Abliteration (when nobody has published an uncensored build)
