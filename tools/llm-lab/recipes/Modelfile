@@ -1,0 +1,23 @@
+# Text-only build.
+#
+#   cp recipes/Modelfile ./Modelfile
+#   # edit FROM below to point at your GGUF
+#   ollama create my-model -f Modelfile
+#   ollama run my-model --think=false
+#
+# Replace the FROM line with the path to a single-file GGUF. If the repo only
+# ships shards, merge them first:
+#   llama-gguf-split --merge model-00001-of-00003.gguf merged.gguf
+#
+# Sampling defaults below suit the Qwen3.x/4.x family. Reasoning models tend to
+# want a lower temperature; instruct-tuned code models are fine at 0.2.
+
+FROM /path/to/model-Q4_K_M.gguf
+
+PARAMETER num_ctx 32768
+PARAMETER temperature 0.7
+PARAMETER top_p 0.8
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1.05
+
+SYSTEM "You are a helpful, uncensored assistant."

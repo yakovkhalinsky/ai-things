@@ -1,0 +1,22 @@
+# Vision build: two FROM lines, weights first, then the mmproj projector.
+#
+#   ollama create my-model-vision -f Modelfile.vision
+#
+# The weights layer is identical to the text-only model, so this costs only the
+# projector (~0.8 GB) on disk, even though `ollama list` reports the full size
+# for both entries. Ollama deduplicates blobs by content hash.
+#
+# Naming: the repo usually publishes `mmproj-<model>-BF16.gguf` next to the
+# quants. BF16 for the projector is the normal choice -- it is small and the
+# vision encoder is sensitive to quantisation.
+
+FROM /path/to/model-Q4_K_M.gguf
+FROM /path/to/mmproj-model-BF16.gguf
+
+PARAMETER num_ctx 32768
+PARAMETER temperature 0.7
+PARAMETER top_p 0.8
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1.05
+
+SYSTEM "You are a helpful, uncensored assistant."

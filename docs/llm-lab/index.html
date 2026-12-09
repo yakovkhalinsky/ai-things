@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>llm-lab — ai-things</title>
+    <meta name="description" content="A runbook for choosing, installing and abliterating local models that fit your hardware: the 40 GB rule, the GGUF vetting checklist, Modelfile recipes, and the pitfalls.">
+    <meta name="theme-color" content="#0a120f">
+    <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="../styles.css">
+    <script src="../assets/app.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="container header-inner">
+            <a class="brand" href="../">
+                <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect x="4" y="6" width="24" height="5" rx="2.5" fill="currentColor"/>
+                    <rect x="4" y="14" width="17" height="5" rx="2.5" fill="currentColor" opacity=".72"/>
+                    <rect x="4" y="22" width="21" height="5" rx="2.5" fill="currentColor" opacity=".45"/>
+                </svg>
+                ai-things
+            </a>
+            <nav class="site-nav" aria-label="Primary">
+                <a href="../">Catalogue</a>
+                <a href="https://github.com/yakovkhalinsky/ai-things">GitHub</a>
+                <a href="https://yakov.khalinsky.com">yakov.khalinsky.com</a>
+            </nav>
+        </div>
+    </header>
+
+    <main id="main">
+        <div class="container">
+            <nav class="breadcrumb" aria-label="Breadcrumb">
+                <a href="../">← Catalogue</a>
+                <span class="sep">/</span>
+                <span>llm-lab</span>
+            </nav>
+
+            <header class="asset-header">
+                <div class="chips">
+                    <span class="chip accent">Skill + recipes</span>
+                    <span class="chip">tools</span>
+                    <span class="chip plain">v1.0.0</span>
+                </div>
+                <h1>llm-lab</h1>
+                <p class="tagline">
+                    Which local model should you be running at all — and how do you get it
+                    installed without wasting an evening. Model names rot in weeks; the
+                    rules for sizing one against your hardware do not.
+                </p>
+            </header>
+
+            <div class="asset-body">
+                <h2>What it does</h2>
+                <ul>
+                    <li><strong>Vets a model before you download 30 GB</strong> — four
+                        Hugging Face API calls that report parameter count, real quant
+                        sizes, whether the repo ships sharded GGUF, and whether your
+                        Ollama supports the architecture.</li>
+                    <li><strong>Sizes it against your machine</strong> with one number:
+                        the quantised file size, not the parameter count.</li>
+                    <li><strong>Installs it correctly</strong>, including the vision
+                        variant and the sampling defaults that are easy to get wrong.</li>
+                    <li><strong>Abliterates it</strong> when no uncensored build exists —
+                        with an honest account of the memory required first.</li>
+                </ul>
+
+                <h2>The one number</h2>
+                <p>
+                    A model is pleasant to run when the quantised file is
+                    <strong>≤ ~40 GB</strong> on a 64 GB machine. Above that it stops
+                    fitting beside the OS and pages from disk, which costs about an order
+                    of magnitude in throughput.
+                </p>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Model</th>
+                                <th>Params (total / active)</th>
+                                <th>Quant</th>
+                                <th>Decode</th>
+                                <th>Verdict</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Qwen4-35B-A3B</td>
+                                <td>56.8B / 3B</td>
+                                <td>36 GB</td>
+                                <td>22–26 tok/s</td>
+                                <td>comfortable</td>
+                            </tr>
+                            <tr>
+                                <td>Flash-Next, REAP-pruned</td>
+                                <td>176.9B / 6B</td>
+                                <td>52.7 GB</td>
+                                <td>6.7 tok/s</td>
+                                <td>page-thrashing</td>
+                            </tr>
+                            <tr>
+                                <td>Flash-Next, stock</td>
+                                <td>176.9B / 6B</td>
+                                <td>70 GB+</td>
+                                <td>—</td>
+                                <td>does not fit</td>
+                            </tr>
+                            <tr>
+                                <td>DeepSeek-V4.1-Flash</td>
+                                <td>763B</td>
+                                <td>129 GB (IQ2)</td>
+                                <td>—</td>
+                                <td>not local</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p class="muted">
+                    Measured on a laptop: RTX 4060 8 GB, 64 GB DDR5, i7-12650H. Treat these
+                    as orders of magnitude, then re-measure with
+                    <a href="../model-bench/">model-bench</a>.
+                </p>
+
+                <h2>Install</h2>
+                <pre><code>curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- llm-lab</code></pre>
+                <p>
+                    Links the runbook into <code>~/.claude/skills/llm-lab</code> so Claude
+                    Code can apply it, and keeps the recipes and scripts in
+                    <code>~/.local/share/ai-things/tools/llm-lab</code>. Included in
+                    <code>all</code>. Restart Claude Code afterwards.
+                </p>
+
+                <h2>Recipes</h2>
+                <p>Two shapes cover almost everything. Text:</p>
+                <pre><code>FROM /path/to/model-Q4_K_M.gguf
+
+PARAMETER num_ctx 32768
+PARAMETER temperature 0.7
+PARAMETER top_p 0.8
+PARAMETER top_k 20</code></pre>
+                <p>
+                    Vision is a second <code>FROM</code> line pointing at the
+                    <code>mmproj</code> projector. The weights layer is shared, so vision
+                    costs only the projector (~0.8 GB) — even though
+                    <code>ollama list</code> shows the full size twice.
+                </p>
+                <pre><code>FROM /path/to/model-Q4_K_M.gguf
+FROM /path/to/mmproj-model-BF16.gguf</code></pre>
+                <p>
+                    Or let the script do the whole job — download, Modelfile, build, and a
+                    cold-load verification:
+                </p>
+                <pre><code>./scripts/new-model.sh someone/Qwen5-40B-Heretic-GGUF \
+    Qwen5-40B-Heretic-Q4_K_M.gguf qwen5-40b-heretic</code></pre>
+
+                <h2>Good to know</h2>
+                <div class="callout">
+                    <p>
+                        <strong>Sharded GGUF cannot be pulled by Ollama.</strong>
+                        <code>ollama pull hf.co/…</code> fails with HTTP 400 when the repo
+                        only ships splits. Pick a single-file repo, or merge first:
+                        <code>llama-gguf-split --merge model-00001-of-00003.gguf merged.gguf</code>.
+                        The vetting checklist catches this before the download, not after.
+                    </p>
+                </div>
+                <ul>
+                    <li><strong>Thinking models leak their scratchpad</strong> when imported
+                        from a GGUF — custom imports don't declare thinking capability, so
+                        reasoning prints inline. Pass <code>--think=false</code>.</li>
+                    <li><strong><code>ollama create</code> copies, not links.</strong> The
+                        blob store is authoritative; delete the source GGUF afterwards and
+                        confirm with <code>ollama show &lt;model&gt; --modelfile</code>.</li>
+                    <li><strong>Cold load is expensive</strong> — 33 GB is 20–30 s from an
+                        NVMe. <code>OLLAMA_KEEP_ALIVE=30m</code> stops you paying it every
+                        prompt.</li>
+                    <li><strong>WSL is a second server.</strong> <code>localhost:11434</code>
+                        inside WSL is a Linux Ollama, not the Windows one; two servers, one
+                        GPU.</li>
+                </ul>
+
+                <h2>Abliteration</h2>
+                <p>
+                    Refusal behaviour concentrates along a single direction in the residual
+                    stream. Measure it from contrasting prompts, then subtract it from the
+                    weights that write into the stream — <code>o_proj</code>,
+                    <code>down_proj</code>, and the embeddings. That is the whole method,
+                    and <code>scripts/abliterate.py</code> is it in ~60 lines.
+                </p>
+                <p>
+                    For anything you intend to keep, use Heretic: it searches per-layer
+                    ablation strengths against refusal rate and KL divergence and
+                    benchmarks better. Either way, <strong>the model must fit in memory to
+                    be abliterated</strong> — if it cannot run on the machine, it cannot be
+                    modified there either.
+                </p>
+
+                <h2>Source</h2>
+                <ul class="link-list">
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/README.md">README</a>
+                        <span class="path">tools/llm-lab/README.md</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/SKILL.md">SKILL.md</a>
+                        <span class="path">the runbook as Claude Code applies it</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/recipes/Modelfile">recipes/Modelfile</a>
+                        <span class="path">text and vision builds</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/scripts/new-model.sh">scripts/new-model.sh</a>
+                        <span class="path">download a single-file GGUF and build it</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/scripts/abliterate.py">scripts/abliterate.py</a>
+                        <span class="path">refusal-direction ablation, from scratch</span>
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <p>Part of <a href="https://yakov.khalinsky.com">yakov.khalinsky.com</a></p>
+            <p><a href="../">All assets</a> · <a href="https://github.com/yakovkhalinsky/ai-things">Source on GitHub</a></p>
+        </div>
+    </footer>
+</body>
+</html>

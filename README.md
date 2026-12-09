@@ -35,8 +35,9 @@ update, and restart Claude Code after installing skills.
 | `model-bench` | `~/bin/model-bench` |
 | `code-smells` | skill + `/code-smells` command |
 | `comfyui-prompt` | skill + `/comfyui-prompt`, `/comfyui-serve-output` |
+| `llm-lab` | skill + Modelfile recipes + scripts |
 | `tools` | `ol` + `model-bench` |
-| `skills` | `code-smells` + `comfyui-prompt` |
+| `skills` | `code-smells` + `comfyui-prompt` + `llm-lab` |
 | `all` | everything above |
 
 Options are environment variables:
@@ -107,6 +108,7 @@ support, run `./scripts/install.sh` and restart Claude Code.
 |----------|-------|-------------|
 | tools | [`ol`](tools/ol/) | Ollama agent launcher that syncs itself from the remote repo, with bash/zsh tab completion |
 | tools | [`model-bench`](tools/model-bench/) | Speed vs quality harness for trialling local Ollama models, with an optional headless-browser check |
+| tools | [`llm-lab`](tools/llm-lab/) | Runbook for choosing, installing and abliterating local models that fit your hardware, with Modelfile recipes |
 | code-quality | [`code-smells`](code-quality/code-smells/) | Catalogue of Martin Fowler's 24 code smells, with symptoms and treatments |
 | image-generation | [`comfyui-prompt`](image-generation/comfyui-prompt/) | Build and run ComfyUI image-generation prompts from natural language |
 

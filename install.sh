@@ -11,8 +11,9 @@
 #   model-bench     local model speed/quality    -> ~/bin/model-bench
 #   code-smells     Claude Code skill + command
 #   comfyui-prompt  Claude Code skill + commands
+#   llm-lab         local model runbook + recipes
 #   tools           ol and model-bench
-#   skills          code-smells and comfyui-prompt
+#   skills          code-smells, comfyui-prompt and llm-lab
 #   all             everything above
 #
 # Examples:
@@ -52,8 +53,9 @@ Nothing is installed unless you pick it:
   model-bench     local model speed/quality    -> ~/bin/model-bench
   code-smells     Claude Code skill + command
   comfyui-prompt  Claude Code skill + commands
+  llm-lab         local model runbook + recipes
   tools           ol and model-bench
-  skills          code-smells and comfyui-prompt
+  skills          code-smells, comfyui-prompt and llm-lab
   all             everything above
 
 Usage:
@@ -86,7 +88,7 @@ add_selection() {
 
 select_item() {
     case "$1" in
-        ol|model-bench|code-smells|comfyui-prompt)
+        ol|model-bench|code-smells|comfyui-prompt|llm-lab)
             add_selection "$1"
             ;;
         tools)
@@ -96,12 +98,14 @@ select_item() {
         skills)
             add_selection code-smells
             add_selection comfyui-prompt
+            add_selection llm-lab
             ;;
         all)
             add_selection ol
             add_selection model-bench
             add_selection code-smells
             add_selection comfyui-prompt
+            add_selection llm-lab
             ;;
         *)
             die "unknown selection: $1 (try --help)"
@@ -323,6 +327,10 @@ if wants comfyui-prompt; then
     link_command comfyui-serve-output.md "${HOME_DIR}/image-generation/comfyui-prompt/command-serve-output.md"
     SKILLS_OK=1
 fi
+if wants llm-lab; then
+    link_skill llm-lab "${HOME_DIR}/tools/llm-lab"
+    SKILLS_OK=1
+fi
 
 say ""
 say "ai-things installed."
@@ -337,6 +345,9 @@ if wants code-smells; then
 fi
 if wants comfyui-prompt; then
     say "  skill:       comfyui-prompt, /comfyui-prompt, /comfyui-serve-output"
+fi
+if wants llm-lab; then
+    say "  skill:       llm-lab"
 fi
 if [ "${SKILLS_OK}" = "1" ]; then
     say "  restart Claude Code to pick up the skills."

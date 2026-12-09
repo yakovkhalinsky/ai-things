@@ -16,6 +16,7 @@ echo "Installing Claude Code primitives from ${ROOT}..."
 
 mkdir -p "${ROOT}/.claude/skills/comfyui-prompt"
 mkdir -p "${ROOT}/.claude/skills/code-smells"
+mkdir -p "${ROOT}/.claude/skills/llm-lab"
 mkdir -p "${ROOT}/.claude/commands"
 
 cp "${ROOT}/image-generation/comfyui-prompt/SKILL.md" \
@@ -23,6 +24,9 @@ cp "${ROOT}/image-generation/comfyui-prompt/SKILL.md" \
 
 cp "${ROOT}/code-quality/code-smells/SKILL.md" \
    "${ROOT}/.claude/skills/code-smells/SKILL.md"
+
+cp "${ROOT}/tools/llm-lab/SKILL.md" \
+   "${ROOT}/.claude/skills/llm-lab/SKILL.md"
 
 cp "${ROOT}/image-generation/comfyui-prompt/comfyui-prompt.md" \
    "${ROOT}/.claude/commands/comfyui-prompt.md"

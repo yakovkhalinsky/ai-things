@@ -62,12 +62,13 @@ curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/insta
 # skills
 curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- code-smells
 curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- comfyui-prompt
+curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- llm-lab
 
 # or everything
 curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- all</code></pre>
                 <ul>
                     <li><code>ol</code> and <code>model-bench</code> → <code>~/bin</code></li>
-                    <li><code>code-smells</code> and <code>comfyui-prompt</code> →
+                    <li><code>code-smells</code>, <code>comfyui-prompt</code> and <code>llm-lab</code> →
                         <code>~/.claude/skills</code> and <code>~/.claude/commands</code></li>
                     <li>the checkout → <code>~/.local/share/ai-things</code></li>
                     <li><code>tools</code> (both tools) and <code>skills</code> (both
@@ -120,6 +121,20 @@ curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/insta
                             Compare local models on speed and quality. Cold-load and warm
                             throughput, 15 deterministic tasks including a whole-app Snake,
                             and a Pareto-ranked report.
+                        </p>
+                        <span class="card-cta">Read more →</span>
+                    </a>
+
+                    <a class="card" href="llm-lab/">
+                        <div class="chips">
+                            <span class="chip accent">Skill + recipes</span>
+                            <span class="chip">tools</span>
+                        </div>
+                        <h3>llm-lab</h3>
+                        <p>
+                            A runbook for picking a local model that fits your hardware,
+                            importing it into Ollama correctly, and abliterating it when no
+                            uncensored build exists.
                         </p>
                         <span class="card-cta">Read more →</span>
                     </a>
