@@ -2,7 +2,7 @@
 name: llm-lab
 title: Local LLM lab
 description: Decide which local model to run on a given machine, install it into Ollama correctly, and abliterate it when no uncensored build exists. Use when picking a local model, when a model is too slow or does not fit in RAM, when importing a GGUF from Hugging Face, or when the user asks about abliteration, uncensored local models, or quantisation tradeoffs.
-version: 1.0.0
+version: 1.1.0
 tags: [ollama, local-llm, quantization, moe, abliteration, gguf]
 harness: claude-code
 tools:
@@ -83,6 +83,8 @@ curl -L -C - --retry 10 --retry-all-errors \
 
 Then a Modelfile (see `recipes/`) and `ollama create`. Always set `num_ctx` explicitly —
 defaults are conservative and a small window shows up as the model "forgetting" mid-task.
+For an agent harness such as Claude Code, 32768 is a practical floor: its system prompt is
+already 12–15k tokens.
 
 After creating, **delete the source GGUF**: `ollama create` copies into the
 content-addressed blob store, which is then authoritative. Confirm with
@@ -93,14 +95,29 @@ content-addressed blob store, which is then authoritative. Confirm with
 1. Does it load and answer? `ollama run <model> --think=false "Reply with OK"`
 2. Throughput: `ollama run <model> --think=false --verbose "Write 100 words about X"`
 3. Coherence: ask for a small function and check it is valid code.
-4. Prefer `model-bench` for a comparable speed-vs-quality read against other local models.
+4. If it will drive an agent harness (Claude Code via `ol`), check the message shape that
+   harness sends: `scripts/check-agent-compat.sh <model>`. Passing `ollama run` proves
+   nothing here — see the pitfall below. Add `--probe` to test the runner rather than just
+   the template text.
+5. Prefer `model-bench` for a comparable speed-vs-quality read against other local models.
 
-Report load time, decode tok/s, and the CPU/GPU split (`ollama ps`). If decode is under
-~5 tok/s, the model is too big for the machine — say so and recommend the next size down
-rather than tuning flags.
+Report load time, decode tok/s, and the CPU/GPU split (`ollama ps`). For an agent harness
+also report **prompt-eval** tok/s: Claude Code sends a 12–15k-token system prompt, so a
+model that decodes at 10 tok/s can still spend 15–20 minutes on its first reply when
+prompt-eval runs at 13 tok/s. If decode is under ~5 tok/s, or prompt-eval makes the first
+turn unworkable, the model is too big for the machine — say so and recommend the next size
+down rather than tuning flags.
 
 ## Pitfalls that look like model problems but are not
 
+- **Answers in `ollama run`, 500s under Claude Code.** Claude Code sends its environment
+  block as a `system` message *after* the first user turn, and some GGUF templates (the
+  Qwen3.5 family among them) only allow system first:
+  `Jinja Exception: System message must be at the beginning.` Ollama's `llamacpp` runner
+  renders the GGUF's own template and ignores `TEMPLATE` layers from `ollama create`, so a
+  Modelfile override does not fix it. Check with `scripts/check-agent-compat.sh <model>`;
+  then `scripts/patch-chat-template.py <source.gguf|model> <dest.gguf>` and launch the
+  derived tag. See "Agent harnesses" in the README.
 - **Scratchpad leaking into answers.** Custom GGUF imports do not declare thinking
   capability, so reasoning prints inline. Pass `--think=false` / `"think": false`. The text
   is real reasoning, not corruption.

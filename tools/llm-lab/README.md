@@ -71,8 +71,54 @@ Two things in there are load-bearing:
 - **`num_ctx` is set explicitly.** Defaults are conservative and a too-small window shows
   up as the model "forgetting" mid-task.
 
+If the model will drive Claude Code, also run the agent check below before trusting it.
+
+## Agent harnesses
+
+An agent harness is a stricter consumer than `ollama run`: Claude Code sends its
+environment block as a `system` message *after* the first user turn. Some GGUF chat
+templates only allow system first — Qwen3.5's raises
+`System message must be at the beginning` — so the model answers `ollama run` normally and
+then returns HTTP 500 on every Claude Code turn.
+
+Check before wiring one up:
+
+```bash
+scripts/check-agent-compat.sh my-model          # instant: inspect the template
+scripts/check-agent-compat.sh my-model --probe  # real request; loads the model
+```
+
+If it fails, patch a copy and build a derived tag. The patch keeps the template's byte
+length unchanged, so it edits the metadata string in place instead of rewriting 20 GB of
+tensors:
+
+```bash
+scripts/patch-chat-template.py my-model ~/models/my-model-agent.gguf
+# writes ~/models/my-model-agent.gguf.Modelfile: FROM repointed, SYSTEM and
+# PARAMETER lines kept
+ollama create my-model-agent -f ~/models/my-model-agent.gguf.Modelfile
+scripts/check-agent-compat.sh my-model-agent
+ol claude my-model-agent
+```
+
+Two things that are easy to miss:
+
+- **Ollama's `llamacpp` runner ignores `TEMPLATE` layers.** A Modelfile with a corrected
+  template does nothing; the runner renders the template stored in the GGUF metadata. That
+  is why the fix is a patched GGUF imported as a derived tag, not a Modelfile.
+- **`num_ctx` has to be large enough.** Claude Code's system prompt is 12–15k tokens; use
+  at least 32768 or the first turn is truncated. `ol` exports the smaller of the
+  architecture maximum and `num_ctx` as the Claude Code window.
+
+The patched GGUF can be deleted after `ollama create` copies it into the blob store, the
+same as any other source GGUF.
+
 ## Gotchas worth not rediscovering
 
+- **A model can answer `ollama run` and still be unusable from Claude Code.** Agent
+  harnesses send a system message after the first user turn; some templates reject that
+  shape with HTTP 500. Run `scripts/check-agent-compat.sh <model>`, and see
+  [Agent harnesses](#agent-harnesses) for the byte-preserving GGUF fix.
 - **Thinking models leak their scratchpad** when imported from a GGUF. Custom imports do
   not declare thinking capability, so reasoning prints inline instead of in a separate
   field. Always pass `--think=false` (CLI) or `"think": false` (API). The scratchpad is
@@ -134,8 +180,10 @@ tools/llm-lab/
 │   ├── Modelfile         # text build
 │   └── Modelfile.vision  # weights + mmproj projector
 └── scripts/
-    ├── new-model.sh      # download a single-file GGUF, build, verify
-    └── abliterate.py     # from-scratch refusal-direction ablation
+    ├── new-model.sh           # download a single-file GGUF, build, verify
+    ├── check-agent-compat.sh  # can a model drive Claude Code?
+    ├── patch-chat-template.py # byte-preserving GGUF template patch
+    └── abliterate.py          # from-scratch refusal-direction ablation
 ```
 
 ## Provenance

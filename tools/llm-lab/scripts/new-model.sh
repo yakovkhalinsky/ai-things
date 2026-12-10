@@ -74,6 +74,19 @@ ollama create "${NAME}" -f "${MF}" || die "ollama create failed"
 say "==> verifying (cold load)"
 ollama run "${NAME}" --think=false "Reply with the single word OK."
 
+# Claude Code sends a system message after the first user turn. A template that
+# refuses that shape answers ollama run fine and then 500s on every agent turn;
+# warn here so the failure is not discovered mid-session.
+CHECK="$(dirname "$0")/check-agent-compat.sh"
+if [ -x "${CHECK}" ]; then
+    if ! "${CHECK}" "${NAME}"; then
+        note "warning: ${NAME} cannot drive Claude Code without a patch (see above)"
+        note "         scripts/patch-chat-template.py builds a compatible copy."
+    fi
+else
+    note "note: check-agent-compat.sh not found; skipped the agent compatibility check"
+fi
+
 say ""
 say "Built ${NAME}. Measure it properly with:  model-bench ${NAME}"
 say "Then the source GGUF can go:  rm -rf ${DIR}"

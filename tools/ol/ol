@@ -32,28 +32,76 @@ MODEL="${MODEL:-$(cat ~/.model 2>/dev/null || true)}"
 OLLAMA_URL="${OLLAMA_HOST:-http://localhost:11434}"
 [[ "$OLLAMA_URL" == http* ]] || OLLAMA_URL="http://${OLLAMA_URL}"
 
-# Ask Ollama for the model's real context window. Claude Code has no catalogue
-# entry for Ollama model names, so without this it assumes 200k and warns about
-# an unrecognized model.
+# One /api/show lookup serves both the context window and the chat-template
+# check below.
+model_show() {
+  curl -sS --max-time 10 "${OLLAMA_URL}/api/show" \
+    --data "$(printf '{"model":"%s"}' "$1")" 2>/dev/null || true
+}
+
+# Ask Ollama for the context window Claude Code should assume. That is the
+# window Ollama will actually serve, not the architecture maximum: a locally
+# imported GGUF can advertise a 262144-token context while its num_ctx parameter
+# is 16384. Reporting the maximum would keep Claude Code from compacting before
+# the runner truncates.
 context_length() {
-  local model="$1" info=""
-  info="$(curl -sS --max-time 10 "${OLLAMA_URL}/api/show" \
-    --data "$(printf '{"model":"%s"}' "$model")" 2>/dev/null || true)"
+  local info="$1" ctx=""
   [[ -n "$info" ]] || return 0
 
   if command -v jq >/dev/null 2>&1; then
-    jq -r '
+    ctx="$(jq -r '
       (.model_info // {}) as $mi
       | ($mi["general.architecture"] // "") as $arch
       | ($mi["\($arch).context_length"]
-         // ($mi | to_entries | map(select(.key | endswith(".context_length")) | .value) | max))
+         // ($mi | to_entries | map(select(.key | endswith(".context_length")) | .value) | max)) as $archctx
+      | ((.parameters // "")
+         | [ scan("(?m)^[ \t]*num_ctx[ \t]+([0-9]+)[ \t]*$") ]
+         | if length > 0 then (.[-1][0] | tonumber) else null end) as $numctx
+      | (if $archctx == null then $numctx
+         elif $numctx == null then $archctx
+         else ([$archctx, $numctx] | min) end)
       | select(. != null and . > 0)
-    ' <<<"$info" 2>/dev/null && return 0
+    ' <<<"$info" 2>/dev/null)" || ctx=""
+    if [[ -n "$ctx" ]]; then
+      printf '%s\n' "$ctx"
+      return 0
+    fi
   fi
 
-  # Fallback without jq: largest "<arch>.context_length" value in the payload.
-  grep -oE '"[^"]*context_length" *: *[0-9]+' <<<"$info" \
-    | grep -oE '[0-9]+$' | sort -n | tail -n 1 || true
+  # Fallback without jq: largest "<arch>.context_length" value in the payload,
+  # then clamp to num_ctx when the parameters string carries one.
+  local archctx="" numctx=""
+  archctx="$(grep -oE '"[^"]*context_length" *: *[0-9]+' <<<"$info" \
+    | grep -oE '[0-9]+$' | sort -n | tail -n 1 || true)"
+  numctx="$(grep -oE 'num_ctx[[:space:]]+[0-9]+' <<<"$info" \
+    | grep -oE '[0-9]+$' | tail -n 1 || true)"
+  if [[ -n "$archctx" && -n "$numctx" ]]; then
+    if (( numctx < archctx )); then
+      archctx="$numctx"
+    fi
+  elif [[ -z "$archctx" ]]; then
+    archctx="$numctx"
+  fi
+  printf '%s\n' "$archctx"
+}
+
+# Claude Code sends its environment block as a system message *after* the first
+# user turn. Some GGUF chat templates (the Qwen3.5 family, for example) refuse
+# that shape outright, so every turn returns HTTP 500 while `ollama run` keeps
+# working. Ollama's llamacpp runner renders the GGUF's own template and ignores
+# TEMPLATE layers from `ollama create`, so a Modelfile cannot fix it; the fix is
+# a patched GGUF imported as a derived tag. Warn only -- the user may already be
+# launching a patched model.
+template_rejects_mid_system() {
+  local info="$1"
+  local guard="System message must be at the beginning"
+  [[ -n "$info" ]] || return 1
+
+  if command -v jq >/dev/null 2>&1; then
+    jq -e --arg g "$guard" '(.template // "") | contains($g)' >/dev/null 2>&1 <<<"$info"
+    return
+  fi
+  grep -qF "$guard" <<<"$info"
 }
 
 # --- self-update -------------------------------------------------------------
@@ -431,13 +479,24 @@ OL_UPDATED=0
 ol_self_update || true
 ol_completion_sync || true
 
-if [[ "$AGENT" == "claude" && -n "$MODEL" && -z "${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-}" ]]; then
-  CTX="$(context_length "$MODEL" || true)"
-  if [[ -n "$CTX" && "$CTX" != "null" ]]; then
-    export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$CTX"
-    echo "ol: ${MODEL} context window set to ${CTX} tokens" >&2
-  else
-    echo "ol: no context window reported for ${MODEL}; Claude Code will assume 200k" >&2
+if [[ "$AGENT" == "claude" && -n "$MODEL" ]]; then
+  MODEL_INFO="$(model_show "$MODEL")"
+
+  if [[ -z "${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-}" ]]; then
+    CTX="$(context_length "$MODEL_INFO" || true)"
+    if [[ -n "$CTX" && "$CTX" != "null" ]]; then
+      export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$CTX"
+      echo "ol: ${MODEL} context window set to ${CTX} tokens" >&2
+    else
+      echo "ol: no context window reported for ${MODEL}; Claude Code will assume 200k" >&2
+    fi
+  fi
+
+  if template_rejects_mid_system "$MODEL_INFO"; then
+    ol_note "${MODEL}'s chat template rejects a system message after the first turn,"
+    ol_note "which Claude Code sends; requests will fail with HTTP 500."
+    ol_note "Build a patched tag, or use a model with a tolerant template:"
+    ol_note "https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/README.md#agent-harnesses"
   fi
 fi
 
