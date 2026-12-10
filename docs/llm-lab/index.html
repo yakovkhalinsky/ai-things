@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Local models that fit — ai-things</title>
-    <meta name="description" content="Vet a model before you download it, size it against your hardware with the 40 GB rule, and install it into Ollama correctly — vision, sampling defaults and all.">
+    <meta name="description" content="Vet a model before you download it, size the quantised file against your hardware, and install it into Ollama correctly — vision, sampling defaults and all.">
     <meta name="theme-color" content="#0a120f">
     <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="../styles.css">
@@ -47,8 +47,8 @@
                 </div>
                 <h1>Local models that fit</h1>
                 <p class="tagline">
-                    Vet a model before you download it, size it against your hardware
-                    with the 40 GB rule, and install it into Ollama correctly — vision,
+                    Vet a model before you download it, size the quantised file against
+                    your hardware, and install it into Ollama correctly — vision,
                     sampling defaults and all.
                 </p>
             </header>
@@ -70,10 +70,13 @@
 
                 <h2>The one number</h2>
                 <p>
-                    A model is pleasant to run when the quantised file is
-                    <strong>≤ ~40 GB</strong> on a 64 GB machine. Above that it stops
-                    fitting beside the OS and pages from disk, which costs about an order
-                    of magnitude in throughput.
+                    A model is pleasant to run when its quantised file fits comfortably
+                    in memory beside the OS and the context cache — as a rule of thumb,
+                    <strong>up to about two-thirds of your RAM</strong>. On a 64 GB machine
+                    that works out to ≤ ~40 GB; scale it to your hardware — roughly 20 GB
+                    on 32 GB, 80 GB on 128 GB. Above your machine's ceiling it stops
+                    fitting and pages from disk, which costs about an order of magnitude
+                    in throughput.
                 </p>
                 <div class="table-wrap">
                     <table>
