@@ -108,7 +108,7 @@ support, run `./scripts/install.sh` and restart Claude Code.
 |----------|-------|-------------|
 | tools | [`ol`](tools/ol/) | Ollama agent launcher that syncs itself from the remote repo, with bash/zsh tab completion |
 | tools | [`model-bench`](tools/model-bench/) | Speed vs quality harness for trialling local Ollama models, with an optional headless-browser check |
-| tools | [`llm-lab`](tools/llm-lab/) | Runbook for choosing, installing and abliterating local models that fit your hardware, with Modelfile recipes |
+| tools | [`llm-lab`](tools/llm-lab/) | Runbook for choosing, installing and abliterating local models that fit your hardware, with Modelfile recipes and a Claude Code compatibility check |
 | code-quality | [`code-smells`](code-quality/code-smells/) | Catalogue of Martin Fowler's 24 code smells, with symptoms and treatments |
 | image-generation | [`comfyui-prompt`](image-generation/comfyui-prompt/) | Build and run ComfyUI image-generation prompts from natural language |
 

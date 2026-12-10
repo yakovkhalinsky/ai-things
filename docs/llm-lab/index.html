@@ -43,7 +43,7 @@
                 <div class="chips">
                     <span class="chip accent">Skill + recipes</span>
                     <span class="chip">tools</span>
-                    <span class="chip plain">v1.0.0</span>
+                    <span class="chip plain">v1.1.0</span>
                 </div>
                 <h1>Local models that fit</h1>
                 <p class="tagline">
@@ -64,6 +64,10 @@
                         the quantised file size, not the parameter count.</li>
                     <li><strong>Installs it correctly</strong>, including the vision
                         variant and the sampling defaults that are easy to get wrong.</li>
+                    <li><strong>Checks it can drive Claude Code</strong> — some templates
+                        reject the message shape an agent harness sends; the check catches
+                        it before a session, and the patch fixes it without rewriting the
+                        model.</li>
                     <li><strong>Abliterates it</strong> when no uncensored build exists —
                         with an honest account of the memory required first.</li>
                 </ul>
@@ -187,7 +191,34 @@ FROM /path/to/mmproj-model-BF16.gguf</code></pre>
                         <code>/api/version</code> with <code>ollama --version</code>, check
                         for two listeners, and confirm the model exists before rebuilding
                         anything.</li>
+                    <li><strong>Claude Code is stricter than <code>ollama run</code>.</strong>
+                        Some templates reject the message shape it sends — see
+                        <a href="#agent-harnesses">Agent harnesses</a>.</li>
                 </ul>
+
+                <h2 id="agent-harnesses">Agent harnesses</h2>
+                <p>
+                    Claude Code sends its environment block as a <code>system</code> message
+                    <em>after</em> the first user turn. Some GGUF chat templates only allow
+                    system first — Qwen3.5's raises
+                    <code>System message must be at the beginning</code> — so the model
+                    answers <code>ollama run</code> normally and then returns HTTP 500 on
+                    every Claude Code turn. Ollama's <code>llamacpp</code> runner renders the
+                    GGUF's own template and ignores <code>TEMPLATE</code> layers, so a
+                    Modelfile override does not fix it.
+                </p>
+                <pre><code>./scripts/check-agent-compat.sh my-model          # instant
+./scripts/check-agent-compat.sh my-model --probe  # real request, loads the model
+
+./scripts/patch-chat-template.py my-model ~/models/my-model-agent.gguf
+ollama create my-model-agent -f ~/models/my-model-agent.gguf.Modelfile
+ol claude my-model-agent</code></pre>
+                <p>
+                    The patch keeps the template's byte length unchanged, so it edits the
+                    metadata string in place rather than rewriting 20 GB of tensors. Use at
+                    least <code>num_ctx 32768</code>: Claude Code's system prompt is already
+                    12–15k tokens.
+                </p>
 
                 <h2>Abliteration</h2>
                 <p>
@@ -222,6 +253,14 @@ FROM /path/to/mmproj-model-BF16.gguf</code></pre>
                     <li>
                         <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/scripts/new-model.sh">scripts/new-model.sh</a>
                         <span class="path">download a single-file GGUF and build it</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/scripts/check-agent-compat.sh">scripts/check-agent-compat.sh</a>
+                        <span class="path">can a model drive Claude Code?</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/scripts/patch-chat-template.py">scripts/patch-chat-template.py</a>
+                        <span class="path">byte-preserving GGUF chat-template patch</span>
                     </li>
                     <li>
                         <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/scripts/abliterate.py">scripts/abliterate.py</a>
