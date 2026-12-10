@@ -156,11 +156,19 @@ Claude Code has no catalogue entry for Ollama model names, so it assumes a 200k
 context window and prints an "isn't described by this version's model catalog"
 warning on every launch. Before starting `claude`, `ol` looks the model up via
 `POST /api/show` on the Ollama API and exports `CLAUDE_CODE_MAX_CONTEXT_TOKENS`
-with the real window (e.g. 1048576 for `deepseek-v4.1-flash:cloud`):
+with the window Ollama will actually serve (e.g. 1048576 for
+`deepseek-v4.1-flash:cloud`, or 32768 for a local build whose Modelfile sets
+`num_ctx 32768`):
 
 ```
-ol: deepseek-v4.1-flash:cloud context window set to 1048576 tokens
+ol: my-model context window set to 32768 tokens
 ```
+
+The value is the **smaller** of two numbers in the same response: the
+architecture's `*.context_length` (the model's trained maximum) and the model's
+`num_ctx` parameter. A locally imported GGUF often advertises 262144 while its
+`num_ctx` is 16384; reporting the maximum would stop Claude Code from compacting
+before the runner truncates the prompt.
 
 - The API base URL comes from `OLLAMA_HOST` (a bare `host:port` is accepted too),
   defaulting to `http://localhost:11434`.
@@ -174,6 +182,27 @@ ol: deepseek-v4.1-flash:cloud context window set to 1048576 tokens
 Note that Claude Code still logs a `[claude-code:unrecognized_model]` line for
 models missing from its catalogue; that debug line is unrelated to the context
 window.
+
+## Agent compatibility
+
+Claude Code sends its environment block as a `system` message *after* the first
+user turn. Some GGUF chat templates only allow system first — the Qwen3.5 family
+raises `System message must be at the beginning` — so every turn returns HTTP
+500 even though `ollama run` answers normally. When `ol` sees that guard in the
+model's template it warns before launching:
+
+```
+ol: <model>'s chat template rejects a system message after the first turn,
+ol: which Claude Code sends; requests will fail with HTTP 500.
+ol: Build a patched tag, or use a model with a tolerant template:
+ol: https://github.com/yakovkhalinsky/ai-things/blob/main/tools/llm-lab/README.md#agent-harnesses
+```
+
+Ollama's `llamacpp` runner renders the GGUF's own template and ignores `TEMPLATE`
+layers from `ollama create`, so a Modelfile cannot override it. The fix is a
+patched GGUF imported as a derived tag — see
+[`tools/llm-lab/scripts/patch-chat-template.py`](../llm-lab/scripts/patch-chat-template.py)
+and the [llm-lab runbook](../llm-lab/README.md#agent-harnesses).
 
 ## Install
 
