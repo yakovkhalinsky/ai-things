@@ -28,8 +28,11 @@ provenance, common flag validation) under a written contract,
 `install.sh` copies the whole repo, so that works installed; copying this
 tool directory out by hand no longer does.
 
-No real-model run has been published yet, so this README shows the report
-shape, not results.
+The first real run is on the
+[decision-bench page](https://yakov.khalinsky.com/ai-things/decision-bench/):
+on 12 December 2026, `gpt-oss:120b-cloud` scored 97% (61/63) and
+`clef:cloud` 92% (58/63), while Clef was faster and used no output tokens.
+It was one full, network-bound run, so read the caveats there with the numbers.
 
 ## Install
 
@@ -197,7 +200,10 @@ instructions and criteria the decision model gets, criteria descriptions and
 level order included. Nobody hand-writes a friendlier prompt for either side,
 and answers are stripped before either request is built. The LLM is called at
 temperature 0, asked for JSON only, and graded by the same code against the
-same labels.
+same labels. Exact JSON keys are listed separately from question
+types, choice labels separately from their descriptions, with a
+placeholder shape -- so format failures measure the model, not prompt
+ambiguity (the first real run found that the hard way).
 
 Two asymmetries are real and are reported rather than smoothed over:
 

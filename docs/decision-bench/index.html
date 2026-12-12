@@ -124,18 +124,44 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                     completions is unverified.
                 </p>
 
-                <h3>What you get</h3>
+                <h3>A real run</h3>
                 <p>
-                    A console summary — one table for both model types — plus a markdown
-                    report and machine-readable results:
+                    The LLM was more accurate. Clef was faster, used no output tokens,
+                    and got the adversarial cases right, but struggled with arithmetic.
+                    That trade-off is the useful result; there is no simple winner.
                 </p>
-                <pre><code>model  type  accuracy  cases  brier  ece  ms/call  in tok  out tok  invalid  score  pareto</code></pre>
+                <div class="table-wrap">
+                <table>
+                <thead><tr><th>Model</th><th>Accuracy</th><th>Cases</th><th>Median call</th><th>Input tokens</th><th>Output tokens</th><th>Invalid</th><th>Brier / ECE</th></tr></thead>
+                <tbody>
+                <tr><td><code>clef:cloud</code></td><td>92% (58/63)</td><td>24/28</td><td>447 ms</td><td>13,836</td><td>0</td><td>0</td><td>0.128 / 0.032</td></tr>
+                <tr><td><code>gpt-oss:120b-cloud</code></td><td>97% (61/63)</td><td>27/28</td><td>727 ms</td><td>14,080</td><td>3,585</td><td>0</td><td>n/a</td></tr>
+                </tbody>
+                </table>
+                </div>
+                <p>
+                    Clef was perfect on adversarial, guard and triage, but scored 6/9 on
+                    numeric questions. The LLM's only misses were both questions in the
+                    injection ticket: it followed instructions planted in the ticket.
+                    Eight questions in one call took a median 479 ms for Clef — no clear
+                    extra cost within the noise — and 1,135 ms for the LLM. Neither model
+                    flipped an answer in the consistency probes.
+                </p>
                 <p class="muted">
-                    No real-model run has been published yet, so there are no results to
-                    show here. The report also carries quality by category and type, format
-                    failures, a head-to-head against the first decision model that
-                    succeeded, speed detail, consistency probes, disagreements and failed
-                    questions.
+                    One full run on 12 December 2026, through a local Ollama daemon to
+                    cloud models, so latency is network-bound rather than local inference.
+                    Quality ran once per case; with 63 questions, one question is 1.6
+                    percentage points. Clef's exactly-30-days refund outcome flipped
+                    between two runs, so small gaps need repeats. <code>clef-flash:cloud</code>
+                    returned 404 through that daemon and is not included. The composite
+                    score is left out here because its 0.6 / 0.4 quality-speed weighting
+                    is a choice, not a fact.
+                </p>
+                <pre><code>decision-bench --host http://&lt;daemon&gt;:11434 -m clef:cloud --llm gpt-oss:120b-cloud --suite full</code></pre>
+                <p class="muted">
+                    The daemon address is omitted. The full report also carries quality by
+                    category and type, format failures, a head-to-head, speed detail,
+                    consistency probes, disagreements and failed questions.
                 </p>
 
                 <h2>What's in the suite</h2>
@@ -288,7 +314,10 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                     instructions and criteria the decision model gets, criteria descriptions
                     and level order included. Nobody hand-writes a friendlier prompt for
                     either side. Temperature 0, JSON only, graded by the same code against
-                    the same labels.
+                    the same labels. Exact JSON keys are listed separately from
+                    question types, choice labels separately from their descriptions,
+                    with a placeholder shape — so format failures measure the model,
+                    not prompt ambiguity.
                 </p>
                 <p>Two asymmetries are real, and reported rather than smoothed over:</p>
                 <ul>

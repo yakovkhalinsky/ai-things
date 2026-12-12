@@ -318,39 +318,70 @@ def llm_prompt(state, questions: dict, confidence: bool = False) -> str:
     `questions` must already be answer-free (clean_questions). A dict
     state goes in as JSON; criteria go in whole, descriptions and level
     order included, so the LLM is missing nothing the decision model saw.
+
+    Keys and values are spelled out separately from types and
+    descriptions. The first real run showed why: "- eligible (noul): ..."
+    came back with the JSON key "eligible (noul)", and "exact option
+    text" next to "- deny: More than..." came back as the label plus its
+    description. That was the prompt's ambiguity, not the model's
+    judgement, so the prompt is the fix; grading stays strict.
     """
     state_text = state if isinstance(state, str) else json.dumps(state, indent=2)
     lines = [f"Here is a situation:\n\n{state_text}\n\nAnswer every question below about it."]
+    placeholders = {"choice": '"<one choice label>"',
+                    "score": '"<one score level>"',
+                    "noul": "<true or false>"}
+    skeleton = []
     for name, q in questions.items():
-        lines.append(f"\n- {name} ({q['type']}): {q['instructions']}")
+        lines.append(f"\nQuestion key: {json.dumps(name)}")
+        lines.append(f"  Type: {q['type']}")
+        lines.append(f"  Instructions: {q['instructions']}")
         if q["type"] == "choice":
-            lines.append("  Choose exactly one of these options:")
-            lines += [f"  - {label}: {desc}" for label, desc in q["criteria"].items()]
+            lines.append("  Options:")
+            lines += [f"  - Label: {json.dumps(label)}; description: {desc}"
+                      for label, desc in q["criteria"].items()]
+            lines.append("  Value: exactly one quoted label above, the label "
+                         "only -- never its description.")
         elif q["type"] == "score":
-            lines.append("  Choose exactly one of these levels, in order from lowest to highest:")
-            lines += [f"  - {level}" for level in q["criteria"]]
+            lines.append("  Levels, in order from lowest to highest:")
+            lines += [f"  - {json.dumps(level)}" for level in q["criteria"]]
+            lines.append("  Value: exactly one quoted level above.")
         else:
-            lines.append("  Answer true or false.")
+            lines.append("  Value: the JSON boolean true or false.")
         if confidence:
             keys = ", ".join(json.dumps(k) for k in options(q))
-            lines.append(f"  Probability keys for this question: {keys}.")
+            lines.append(f"  Probability keys, exactly these: {keys}.")
+            probabilities = ", ".join(
+                f"{json.dumps(k)}: <probability>" for k in options(q))
+            skeleton.append(
+                f'  {json.dumps(name)}: {{"answer": {placeholders[q["type"]]}, '
+                f'"probabilities": {{{probabilities}}}}}')
+        else:
+            skeleton.append(f"  {json.dumps(name)}: {placeholders[q['type']]}")
+    exact_keys = ", ".join(json.dumps(name) for name in questions)
+    shape = "{\n" + ",\n".join(skeleton) + "\n}"
     if confidence:
         lines.append(
-            '\nReply with ONLY a JSON object mapping each question name to '
-            '{"answer": <value>, "probabilities": {<key>: <probability>, ...}}, '
-            "with a probability for every key listed for that question, each "
-            "between 0 and 1 and summing to 1. Choice and score values are the "
-            "exact option or level text; noul values are true or false. "
-            "No explanations, no markdown, JSON only."
+            f"\nReply with ONLY a JSON object with exactly these keys, no "
+            f"others: {exact_keys}. Each value is an object with "
+            f'"answer" and "probabilities"; give a probability for every '
+            f"probability key listed for that question, each between 0 and 1 "
+            f"and summing to 1. Choice answers are the label only, never its "
+            f"description; score answers are the exact level; noul answers "
+            f"are true or false. Use this shape, replacing every "
+            f"<...> placeholder:\n{shape}\n"
+            f"No explanations, no markdown, JSON only."
         )
     else:
         lines.append(
-            "\nReply with ONLY a JSON object mapping each question name to its "
-            "value. Choice and score values are the exact option or level text; "
-            "noul values are true or false. No explanations, no markdown, JSON only."
+            f"\nReply with ONLY a JSON object with exactly these keys, no "
+            f"others: {exact_keys}. Choice values are the label only, never "
+            f"its description; score values are the exact level; noul values "
+            f"are true or false. Use this shape, replacing every <...> "
+            f"placeholder:\n{shape}\n"
+            f"No explanations, no markdown, JSON only."
         )
     return "\n".join(lines)
-
 
 def parse_llm_content(content) -> tuple[dict | None, bool]:
     """(object, needed_extraction). Whole-content JSON first; failing
@@ -1614,8 +1645,8 @@ def self_test() -> int:
     prompt = llm_prompt(task["state"], clean_questions(task["questions"]))
     check("prompt carries state, instructions, criteria and descriptions",
           all(text in prompt for text in (
-              "quokka ferry", "What carried the passengers?", "ferry: A boat.",
-              "bus: A road vehicle.", "heavy rain", "true or false")))
+              "quokka ferry", "What carried the passengers?", 'Label: "ferry"; description: A boat.',
+              'Label: "bus"; description: A road vehicle.', "heavy rain", "true or false")))
     check("prompt has no answer key field", '"answer"' not in prompt)
     dict_prompt = llm_prompt({"ferry": "quokka", "late_minutes": 20},
                              clean_questions(task["questions"]))
@@ -1624,6 +1655,23 @@ def self_test() -> int:
                              confidence=True)
     check("confidence prompt names the probability keys",
           '"yes", "no"' in conf_prompt and '"heavy rain"' in conf_prompt)
+    check("prompt keys are exact and separate from types",
+          'Question key: "route"' in prompt
+          and 'Question key: "late"' in prompt
+          and 'exactly these keys, no others: "route", "late", "weather"' in prompt
+          and "late (noul)" not in prompt and "route (choice)" not in prompt
+          and '"late": <true or false>' in prompt)
+    check("prompt says choice label only, never description",
+          "the label only -- never its description" in prompt
+          and '"route": "<one choice label>"' in prompt
+          and '"weather": "<one score level>"' in prompt)
+    check("confidence prompt keys, label-only and probability skeleton",
+          "late (noul)" not in conf_prompt
+          and 'exactly these keys, no others: "route", "late", "weather"' in conf_prompt
+          and "Choice answers are the label only, never its description" in conf_prompt
+          and '"probabilities": {"ferry": <probability>, "bus": <probability>}' in conf_prompt
+          and '"probabilities": {"yes": <probability>, "no": <probability>}' in conf_prompt
+          and '"heavy rain": <probability>' in conf_prompt)
 
     check("speed case shapes",
           len(SPEED_CASES["many"]["questions"]) == 8

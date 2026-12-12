@@ -5,7 +5,7 @@ Stdlib only, no real models and no network beyond a mock Ollama on
 127.0.0.1:  python3 tools/test_benches_conformance.py
 Exits 0 only if both tools keep the shared contract.
 """
-import importlib.util, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import importlib.util, json, re, os, shutil, socket, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -14,7 +14,7 @@ def load(name,path):
  spec=importlib.util.spec_from_file_location(name,path); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 DT=load("dtasks",REPO/"tools/decision-bench/tasks.py")
 MT=load("mtasks",REPO/"tools/model-bench/tasks.py")
-COUNTS={}; VERSION_MODE=["ok"]
+COUNTS={}; VERSION_MODE=["ok"]; PROMPTS=[]
 
 def decision_answers(task, questions):
  out={}
@@ -61,7 +61,7 @@ class H(BaseHTTPRequestHandler):
    qs=data["questions"]; task=next((t for t in DT.TASKS if data["state"]==t["state"] or (isinstance(data["state"],str) and isinstance(t["state"],str) and data["state"].startswith(t["state"].rstrip()))),None)
    return self.js(200,{"answers":decision_answers(task,qs),"usage":{"input_tokens":10,"output_tokens":0}})
   if self.path=="/v1/chat/completions":
-   prompt=data["messages"][0]["content"]; content="{}"
+   prompt=data["messages"][0]["content"]; PROMPTS.append(prompt); content="{}"
    for t in DT.TASKS:
     state=t["state"] if isinstance(t["state"],str) else json.dumps(t["state"],indent=2)
     if state in prompt: content=json.dumps({n:q["answer"] for n,q in t["questions"].items()}); break
@@ -160,6 +160,7 @@ for x in d["results"]:
 prob=d["results"][0]["quality"]["metrics"]["probability"]
 check("decision full probability hand values",prob["brier"]==0 and prob["log_loss"]==0 and prob["ece"]==0 and prob["coverage_n"]==63,str(prob))
 check("decision full password nowhere",no_pw("d-full",r))
+check("LLM prompt exact keys, types separate, label only",bool(PROMPTS) and all('Question key: "' in x and "exactly these keys, no others:" in x and "the label only, never its description" in x and not re.search(r"(?m)^- \w+ \((choice|noul|score)\):",x) for x in PROMPTS if "Question key:" in x) and any('Label: "' in x for x in PROMPTS))
 
 r=run("decision-bench",["-m","good","--host",HOST,"--quality-only","--no-consistency","--out",str(OUT/"d-quality")])
 g=results("d-quality")["results"][0]
