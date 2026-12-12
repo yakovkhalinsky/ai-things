@@ -57,6 +57,9 @@
                 <p>
                     For System One decision models, and LLMs asked the same decision
                     questions, see the sibling <a href="../decision-bench/">decision-bench</a>.
+                    They share plumbing only, under a written contract with a mock
+                    conformance suite (<code>tools/BENCHES.md</code>); copying one tool
+                    directory out of the repo by hand no longer works.
                 </p>
                 <ul>
                     <li>Measures cold load, time-to-first-token, prefill and decode throughput
@@ -272,8 +275,14 @@ Return only the complete HTML file in a single ```html code block. No explanatio
                     <li>Each request carries a unique tag, because Ollama otherwise serves
                         repeated identical prompts from its prefix cache and reports
                         meaningless prefill rates.</li>
-                    <li>Speed is normalised to the fastest model <em>in the same run</em>, so
-                        bench the comparison set together.</li>
+                    <li>Speed is normalised to the fastest successful model <em>in the same
+                        run</em>, so bench the comparison set together. Score is quality alone
+                        with <code>--quality-only</code> and speed alone with
+                        <code>--speed-only</code>.</li>
+                    <li>Invalid or contradictory flags, and an unreachable Ollama, exit 2
+                        with no report. One model failing on a reachable server is an ERROR
+                        row and the run exits 0. Userinfo in <code>OLLAMA_HOST</code> never
+                        reaches the outputs.</li>
                     <li><strong>Quality</strong> is a weighted score. Most tasks are
                         pass/fail; the whole-app task earns partial credit. No LLM judge;
                         every task has a deterministic grader, and <code>--self-test</code>

@@ -47,6 +47,15 @@ distribution.
 
 Stdlib only, Python 3.10+.
 
+Plumbing shared with model-bench lives in tools/_bench_common.py: the Ollama
+HTTP client, auth and redaction, stats, tables, provenance, name parsing
+and common flag validation. Still duplicated on purpose: CLI shape,
+filtering and output directories, report sections, composite/Pareto, and
+the speed loop shape - sharing those would need callbacks. Tasks, graders
+and metrics are each tool's own. The contract is tools/BENCHES.md: any
+bench change checks the other bench, and the conformance suite there gets
+run. Copying this tool directory out of the repo by hand no longer works.
+
 Examples:
   ./bench.py -m clef --llm qwen3:4b
   ./bench.py --cloud -m clef:cloud --llm gpt-oss:120b --suite full
@@ -66,25 +75,24 @@ import os
 import platform
 import re
 import secrets
-import shutil
 import statistics
-import subprocess
 import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 import tasks as taskmod
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))  # tools/_bench_common.py
+import _bench_common as common  # noqa: E402
+from _bench_common import (console_table, cv, fmt, host_summary, md_table,  # noqa: E402
+                           median, parse_names, redact_url)
 SUGGESTIONS = HERE / "models.txt"
 
 # Resolved in main() from --host / --cloud / OLLAMA_HOST. The API key is
 # read from the environment at request time and kept nowhere else.
-BASE_URL = "http://localhost:11434"
+CLIENT = common.OllamaClient("http://localhost:11434", use_api_key=True)
 
 FAILURE_KINDS = ("unparseable", "missing", "invalid_label", "wrong_type", "error")
 IRRELEVANT_SENTENCE = "The office plants were watered on Tuesday."
@@ -104,91 +112,29 @@ def resolve_host(host: str | None, cloud: bool) -> str:
     return url.rstrip("/")
 
 
-def redact_url(url: str) -> str:
-    """The endpoint as it may appear in reports: never with userinfo."""
-    parts = urllib.parse.urlsplit(url)
-    if not parts.username:
-        return url
-    netloc = parts.hostname or ""
-    if parts.port:
-        netloc += f":{parts.port}"
-    return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
-
+# Client, redaction and metadata are shared plumbing (_bench_common);
+# these wrappers pin decision-bench's endpoint and short cloud timeouts.
 
 def api(path: str, payload: dict | None = None, timeout: float = 300) -> dict:
-    data = json.dumps(payload).encode() if payload is not None else None
-    headers = {"Content-Type": "application/json"}
-    key = os.environ.get("OLLAMA_API_KEY")
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    req = urllib.request.Request(BASE_URL + path, data=data, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:1500]
-        raise RuntimeError(f"{path}: HTTP {exc.code}: {detail}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        reason = getattr(exc, "reason", exc)
-        raise RuntimeError(f"cannot reach {redact_url(BASE_URL)}: {reason}") from None
-    try:
-        parsed = json.loads(body or "{}")
-    except json.JSONDecodeError:
-        raise RuntimeError(f"{path}: non-JSON response: {body[:300]!r}") from None
-    if not isinstance(parsed, dict):
-        raise RuntimeError(f"{path}: response is not a JSON object")
-    return parsed
+    return CLIENT.api(path, payload, timeout=timeout)
 
 
-def server_version() -> str:
-    # Best effort: /api/version may not exist on cloud, and a missing
-    # version string is no reason to fail the run.
-    try:
-        return api("/api/version", timeout=10).get("version") or "?"
-    except RuntimeError:
-        return "?"
+def redact_text(text, url: str | None = None) -> str:
+    return common.redact_text(text, url or CLIENT.base_url)
 
 
-_TAGS: list[dict] | None = None
+def redact_argv(argv: list[str]) -> list[str]:
+    return common.redact_argv(argv, CLIENT.base_url, host_flag=True)
 
 
-def _tags() -> list[dict]:
-    global _TAGS
-    if _TAGS is None:
-        try:
-            _TAGS = api("/api/tags", timeout=10).get("models", []) or []
-        except RuntimeError:
-            _TAGS = []
-    return _TAGS
+def preflight() -> str:
+    return CLIENT.preflight()
 
 
 def model_details(model: str) -> dict:
     """Digest and friends, best effort with short timeouts; never fatal."""
-    meta: dict = {}
-    wanted = {model, model + ":latest"}
-    for entry in _tags():
-        if isinstance(entry, dict) and entry.get("name") in wanted:
-            meta["digest"] = entry.get("digest")
-            break
-    try:
-        info = api("/api/show", {"model": model}, timeout=10)
-    except RuntimeError:
-        return meta
-    details = info.get("details") or {}
-    mi = info.get("model_info") or {}
-    ctx_candidates = [
-        v for k, v in mi.items()
-        if k.endswith(".context_length") and isinstance(v, (int, float))
-    ]
-    meta.update({
-        "family": details.get("family"),
-        "parameter_size": details.get("parameter_size"),
-        "quantization": details.get("quantization_level"),
-        "format": details.get("format"),
-        "max_ctx": int(max(ctx_candidates)) if ctx_candidates else None,
-        "capabilities": info.get("capabilities") or [],
-    })
-    return meta
+    return CLIENT.model_details(model, tags_timeout=10, show_timeout=10,
+                                best_effort_tags=True)
 
 
 # --- questions -------------------------------------------------------------
@@ -528,7 +474,7 @@ def llm_content(response: dict) -> tuple[str | None, str | None]:
 
 def write_raw(path: Path, prepared: dict, result: dict | None, error: str | None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
+    path.write_text(redact_text(json.dumps({
         "path": prepared["path"],
         "request": prepared["request"],
         "response": result["response"] if result else None,
@@ -536,7 +482,7 @@ def write_raw(path: Path, prepared: dict, result: dict | None, error: str | None
         "input_tokens": result["input_tokens"] if result else None,
         "output_tokens": result["output_tokens"] if result else None,
         "error": error,
-    }, indent=2, default=str), encoding="utf-8")
+    }, indent=2, default=str)), encoding="utf-8")
 
 
 def grade_response(kind: str, task: dict, response: dict, args) -> tuple[list[dict], dict]:
@@ -652,19 +598,6 @@ SPEED_CASES = {
 
 # --- measurement -----------------------------------------------------------
 
-def median(values):
-    values = [v for v in values if v is not None]
-    return statistics.median(values) if values else None
-
-
-def cv(values):
-    """Coefficient of variation in percent, or None with fewer than two values."""
-    values = [v for v in values if v is not None]
-    if len(values) < 2:
-        return None
-    mean = statistics.mean(values)
-    return (statistics.stdev(values) / mean * 100.0) if mean else None
-
 
 def bench_speed(kind: str, model: str, args) -> dict:
     cases = [c.strip() for c in args.speed_cases.split(",") if c.strip()]
@@ -728,7 +661,7 @@ def bench_quality(kind: str, model: str, args, suite_tasks, model_dir: Path) -> 
             result = execute_call(kind, prepared, args.timeout)
             case_records, info = grade_response(kind, task, result["response"], args)
         except Exception as exc:  # noqa: BLE001 - one case must not kill the suite
-            error = str(exc)
+            error = redact_text(exc)
             case_records = error_records(task)
             info = {"needed_extraction": False, "unparseable": False,
                     "extra_questions": 0, "finish_reason": None}
@@ -823,7 +756,7 @@ def bench_consistency(kind: str, model: str, args, quality: dict | None,
                 result = execute_call(kind, prepared, args.timeout)
                 records, _ = grade_response(kind, task, result["response"], args)
             except Exception as exc:  # noqa: BLE001 - a probe must not kill the model
-                error = str(exc)
+                error = redact_text(exc)
             write_raw(model_dir / f"consistency-{probe_id}-{variant}.json",
                       prepared, result, error)
             done.append({"case": probe_id, "variant": variant, "error": error,
@@ -978,11 +911,6 @@ def compute_metrics(records: list[dict], cases: list[dict]) -> dict:
 
 # --- reporting -------------------------------------------------------------
 
-def fmt(value, digits=1, dash="-"):
-    if value is None:
-        return dash
-    return f"{value:.{digits}f}"
-
 
 def pct(value, digits=0):
     return "-" if value is None else f"{100 * value:.{digits}f}%"
@@ -1019,7 +947,7 @@ def composite(results, args):
         accuracy = metrics_of(r).get("accuracy")
         if args.speed_only or accuracy is None:
             score = speed_norm
-        elif not latency:
+        elif args.quality_only or not latency:
             score = accuracy
         else:
             score = args.w_quality * accuracy + args.w_speed * speed_norm
@@ -1046,32 +974,6 @@ def mark_pareto(results) -> None:
                          or other["latency_ms"] < r["latency_ms"]):
                 r["pareto"] = False
                 break
-
-
-def console_table(headers, rows, aligns=None):
-    aligns = aligns or ["<"] * len(headers)
-    widths = [len(str(h)) for h in headers]
-    for row in rows:
-        for i, cell in enumerate(row):
-            widths[i] = max(widths[i], len(str(cell)))
-    line = "  ".join(f"{str(h):{aligns[i]}{widths[i]}}" for i, h in enumerate(headers))
-    out = [line, "  ".join("-" * w for w in widths)]
-    for row in rows:
-        out.append("  ".join(f"{str(c):{aligns[i]}{widths[i]}}" for i, c in enumerate(row)))
-    return "\n".join(out)
-
-
-def md_table(headers, rows, aligns=None):
-    aligns = aligns or ["---"] * len(headers)
-
-    def cell(value) -> str:
-        return str(value).replace("|", "\\|").replace("\n", " ")
-
-    out = ["| " + " | ".join(cell(h) for h in headers) + " |",
-           "| " + " | ".join(aligns) + " |"]
-    for row in rows:
-        out.append("| " + " | ".join(cell(c) for c in row) + " |")
-    return "\n".join(out)
 
 
 def probability_source(result: dict, args) -> str:
@@ -1147,7 +1049,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
         "",
         f"- run: {stamp}",
         f"- host: {host}",
-        f"- endpoint: {redact_url(BASE_URL)} (server version {version}; "
+        f"- endpoint: {redact_url(CLIENT.base_url)} (server version {version}; "
         f"api key {'set' if os.environ.get('OLLAMA_API_KEY') else 'unset'})",
         f"- tasks: {len(suite_tasks)} cases, {questions} questions "
         f"({'full' if filters else args.suite}{' filtered' if filters else ''}), "
@@ -1174,11 +1076,14 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
         "speed-only run); `in tok` / `out tok` are quality totals, `?` when usage "
         "was missing for any call rather than a partial sum dressed up as a total. "
         "`invalid` counts questions with a failure kind (unparseable, missing, "
-        "invalid label, wrong type, error), all scored wrong. `score` is accuracy "
+        "invalid label, wrong type, error), all scored wrong. "
+        "`score` is accuracy alone with --quality-only (latency is reported, "
+        "not blended in), speed alone with --speed-only, otherwise accuracy "
         "and speed normalised to the fastest model in this run (fastest median "
-        "latency divided by this model's; the speed median when speed ran, else the "
-        "quality median), at the weights above. `pareto` marks models no other model "
-        "beats on both accuracy and that latency.",
+        "speed latency divided by this model's), at the weights above. "
+        "`pareto` marks models no other model "
+        "beats on both accuracy and latency (the speed median when speed ran, "
+        "else the quality median).",
         "",
         "Brier is the multiclass mean of sum((p - y)^2) over every option (noul "
         "counts as two options, yes and no), so 0 is perfect and 2 is the worst "
@@ -1434,13 +1339,6 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
     json_path = out_dir / "results.json"
     md_path = out_dir / "report.md"
     csv_path = out_dir / "report.csv"
-    # Provenance environment, by allowlist: OLLAMA_API_KEY is never in it.
-    env = {key: os.environ[key] for key in (
-        "OLLAMA_HOST", "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED_MODELS",
-        "OLLAMA_FLASH_ATTENTION", "OLLAMA_KV_CACHE_TYPE",
-        "OLLAMA_GPU_OVERHEAD", "OLLAMA_KEEP_ALIVE") if key in os.environ}
-    if "OLLAMA_HOST" in env:
-        env["OLLAMA_HOST"] = redact_url(env["OLLAMA_HOST"])
     payload = {
         "run": {
             "utc": datetime.now(timezone.utc).isoformat(),
@@ -1448,9 +1346,9 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
             "python": platform.python_version(),
             "platform": platform.platform(),
             "server_version": version,
-            "endpoint": redact_url(BASE_URL),
+            "endpoint": redact_url(CLIENT.base_url),
             "api_key": "set" if os.environ.get("OLLAMA_API_KEY") else "unset",
-            "ollama_env": env,
+            "ollama_env": common.ollama_env(),
             "argv": args.argv,
             "models": [{"model": r["model"], "type": r["type"]} for r in results],
             "suite": args.suite,
@@ -1529,7 +1427,7 @@ def run_one(kind: str, model: str, args, suite_tasks, response_dir: Path) -> dic
         try:
             result["speed"] = bench_speed(kind, model, args)
         except Exception as exc:  # noqa: BLE001 - an ERROR row, and the run goes on
-            result["error"] = f"speed failed: {exc}"
+            result["error"] = redact_text(f"speed failed: {exc}")
             print(f"    ! {result['error']}", file=sys.stderr)
             return result
 
@@ -1537,7 +1435,7 @@ def run_one(kind: str, model: str, args, suite_tasks, response_dir: Path) -> dic
         try:
             result["quality"] = bench_quality(kind, model, args, suite_tasks, model_dir)
         except Exception as exc:  # noqa: BLE001
-            result["error"] = f"quality failed: {exc}"
+            result["error"] = redact_text(f"quality failed: {exc}")
             print(f"    ! {result['error']}", file=sys.stderr)
             return result
         cases = result["quality"]["cases"]
@@ -1551,7 +1449,7 @@ def run_one(kind: str, model: str, args, suite_tasks, response_dir: Path) -> dic
                     kind, model, args, result["quality"], model_dir)
             except Exception as exc:  # noqa: BLE001 - a probe must not kill the model
                 result["consistency"] = {"calls": 0, "entries": [],
-                                         "notes": [f"consistency failed: {exc}"]}
+                                         "notes": [redact_text(f"consistency failed: {exc}")]}
     return result
 
 
@@ -1745,6 +1643,28 @@ def self_test() -> int:
               for p in taskmod.PROBE_IDS),
           str(taskmod.PROBE_IDS))
 
+    fake = argparse.Namespace(speed_only=False, quality_only=False,
+                              w_quality=0.6, w_speed=0.4)
+    rows = [{"model": "good", "type": "decision", "error": None,
+             "speed": {"latency_ms": 100.0},
+             "quality": {"metrics": {"accuracy": 0.5, "median_latency_ms": 10.0}}},
+            {"model": "fast-error", "type": "decision", "error": "boom",
+             "speed": {"latency_ms": 1.0}}]
+    check("composite excludes errored models",
+          composite(rows, fake) == 100.0 and approx(rows[0]["composite"], 0.7))
+    fake.quality_only = True
+    composite(rows, fake)
+    check("quality-only composite is accuracy alone", rows[0]["composite"] == 0.5)
+    check("md_table escapes pipes and newlines",
+          "a\\|b c" in md_table(["x"], [["a|b\nc"]]))
+    endpoint = "https://user:dummy-password@example.test:11434"
+    check("endpoint and argv redaction",
+          redact_url(endpoint) == "https://example.test:11434"
+          and "dummy-password" not in redact_text("failed for dummy-password", endpoint)
+          and redact_argv(["--host", endpoint]) == ["--host", "https://example.test:11434"]
+          and redact_argv([f"--host={endpoint}"]) == ["--host=https://example.test:11434"]
+          and redact_url("user:dummy-password@example.test") == "example.test")
+
     failures = 0
     for name, ok, detail in checks:
         failures += 0 if ok else 1
@@ -1760,44 +1680,8 @@ def self_test() -> int:
 
 # --- main ------------------------------------------------------------------
 
-def host_summary() -> str:
-    parts = [platform.node() or "?"]
-    try:
-        mem = None
-        with open("/proc/meminfo") as fh:
-            for line in fh:
-                if line.startswith("MemTotal:"):
-                    mem = int(line.split()[1]) / (1024 * 1024)
-                    break
-        parts.append(f"{os.cpu_count()} vCPU")
-        if mem:
-            parts.append(f"{mem:.0f} GiB RAM")
-    except OSError:
-        pass
-    if shutil.which("nvidia-smi"):
-        try:
-            out = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
-                 "--format=csv,noheader"],
-                capture_output=True, text=True, timeout=5,
-            ).stdout.strip().splitlines()[0]
-            parts.append(out)
-        except (OSError, IndexError, subprocess.SubprocessError):
-            pass
-    return " | ".join(parts)
-
-
-def parse_names(values: list[str]) -> list[str]:
-    names: list[str] = []
-    for value in values:
-        for name in re.split(r"[,\s]+", value):
-            if name and name not in names:
-                names.append(name)
-    return names
-
 
 def main(argv: list[str]) -> int:
-    global BASE_URL
     parser = argparse.ArgumentParser(
         description="Compare System One decision models and ordinary LLMs "
                     "on the same questions.",
@@ -1841,8 +1725,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list-tasks", action="store_true",
                         help="list quality tasks, categories, and suites")
     args = parser.parse_args(argv)
-    args.argv = argv
-    BASE_URL = resolve_host(args.host, args.cloud)
+    CLIENT.base_url = resolve_host(args.host, args.cloud)
+    args.argv = redact_argv(argv)
 
     if args.list_tasks:
         print(f"{'id':<24} {'category':<16} {'suite':<6} {'questions':<10} note")
@@ -1862,18 +1746,12 @@ def main(argv: list[str]) -> int:
             return 2
         return 0
 
-    if args.speed_only and args.quality_only:
-        print("error: --speed-only and --quality-only contradict each other",
-              file=sys.stderr)
+    problem = common.validate_common(args, SPEED_CASES)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
         return 2
-    cases = [c.strip() for c in args.speed_cases.split(",") if c.strip()]
-    if not cases or any(c not in SPEED_CASES for c in cases):
-        print(f"error: --speed-cases must be a subset of {','.join(SPEED_CASES)}",
-              file=sys.stderr)
-        return 2
-    if args.repeats < 1 or args.timeout <= 0 or args.llm_max_tokens < 1:
-        print("error: --repeats, --timeout and --llm-max-tokens must be positive",
-              file=sys.stderr)
+    if args.llm_max_tokens < 1:
+        print("error: --llm-max-tokens must be positive", file=sys.stderr)
         return 2
 
     # Decision models first, in the order given, then LLMs. The same name
@@ -1901,11 +1779,15 @@ def main(argv: list[str]) -> int:
         print("error: no tasks match the category/task filter", file=sys.stderr)
         return 2
 
-    version = server_version()
+    try:
+        version = preflight()
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out_dir = Path(args.out) / f"{stamp}{f'-{args.label}' if args.label else ''}"
     host = host_summary()
-    print(f"decision-bench | {redact_url(BASE_URL)} (version {version}) | {host}",
+    print(f"decision-bench | {redact_url(CLIENT.base_url)} (version {version}) | {host}",
           file=sys.stderr)
     print(f"tasks={len(suite_tasks)} ({'full' if filtered else args.suite}"
           f"{' filtered' if filtered else ''}) | models={len(models)} | out={out_dir}",
@@ -1920,8 +1802,8 @@ def main(argv: list[str]) -> int:
             print("\ninterrupted", file=sys.stderr)
             break
         except Exception as exc:  # noqa: BLE001
-            results.append({"model": model, "type": kind, "error": str(exc)})
-            print(f"  ! {model}: {exc}", file=sys.stderr)
+            results.append({"model": model, "type": kind, "error": redact_text(exc)})
+            print(f"  ! {model}: {redact_text(exc)}", file=sys.stderr)
     if not results:
         print("error: no model completed", file=sys.stderr)
         return 1

@@ -83,11 +83,14 @@ ai-things/
 │   │   ├── browser_smoke.mjs # optional Playwright runtime checks
 │   │   ├── models.txt
 │   │   └── README.md
-│   └── decision-bench/       # decision models vs LLMs, same questions
-│       ├── bench.py
-│       ├── tasks.py          # labelled cases: choice / noul / score
-│       ├── models.txt
-│       └── README.md
+│   ├── decision-bench/       # decision models vs LLMs, same questions
+│   │   ├── bench.py
+│   │   ├── tasks.py          # labelled cases: choice / noul / score
+│   │   ├── models.txt
+│   │   └── README.md
+│   ├── _bench_common.py      # plumbing shared by both benches, nothing else
+│   ├── BENCHES.md            # the contract both benches keep
+│   └── test_benches_conformance.py  # mock suite asserting that contract
 ├── code-quality/
 │   └── code-smells/
 │       ├── README.md

@@ -8,7 +8,11 @@ same deterministic graders, so the results are comparable within a run (and
 roughly comparable across runs on the same GPU).
 
 For System One decision models, and LLMs asked the same decision questions,
-see the sibling [`decision-bench`](../decision-bench/).
+see the sibling [`decision-bench`](../decision-bench/). They share plumbing
+only (`tools/_bench_common.py`) under a written contract,
+[`tools/BENCHES.md`](../BENCHES.md), with a mock conformance suite.
+`install.sh` copies the whole repo, so that works installed; copying this
+tool directory out by hand no longer does.
 
 ```
 speed  ->  cold load time, time-to-first-token, prefill tok/s, decode tok/s
@@ -110,6 +114,17 @@ when switching models.
 - `max rep` in the quality-cost table is the highest 8-gram repetition ratio
   among a model's outputs. High values usually mean a loop; it is diagnostic,
   not a pass/fail rule.
+
+`score` is quality alone with `--quality-only` and speed alone with
+`--speed-only`; otherwise it blends quality with decode throughput
+normalised to the fastest successful model in the run.
+
+Contradictory or invalid flags (both `--speed-only` and `--quality-only`,
+unknown `--speed-cases`, non-positive repeats/timeout/context/predict,
+negative temperature or weights) exit 2 before the server is contacted.
+An unreachable Ollama also exits 2 with no report; a reachable server
+where one model fails still writes that model as an ERROR row and exits 0.
+Userinfo in `OLLAMA_HOST` is removed from console and output files.
 
 Speed is sensitive to `--num-ctx`, `--num-predict`, thinking mode, other GPU
 work, and thermals. Keep those flags identical when comparing. Use

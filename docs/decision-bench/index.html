@@ -57,7 +57,10 @@
                 <p>
                     A separate sibling of <a href="../model-bench/">model-bench</a>, not a
                     mode of it: that tool measures local text generation, this one measures
-                    decisions and latency per call.
+                    decisions and latency per call. They share plumbing only, under a
+                    written contract with a mock conformance suite
+                    (<code>tools/BENCHES.md</code>); copying one tool directory out of
+                    the repo by hand no longer works.
                 </p>
                 <ul>
                     <li>Sends a decision model the typed payload —
@@ -263,10 +266,17 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                         median-latency ratio and token deltas, all computed from the run. A
                         disagreements table lists every question the models did not all
                         answer the same way.</li>
-                    <li><strong>Score</strong> is accuracy and speed normalised to the fastest
-                        model <em>in the same run</em>, 0.6 / 0.4 by default;
-                        <code>pareto</code> marks models nothing else beats on both. Bench the
-                        comparison set together.</li>
+                    <li><strong>Score</strong> is accuracy alone with
+                        <code>--quality-only</code> (latency is reported, not blended in), speed
+                        alone with <code>--speed-only</code>, otherwise accuracy and speed
+                        normalised to the fastest successful model <em>in the same run</em>,
+                        0.6 / 0.4 by default; <code>pareto</code> marks models nothing else
+                        beats on both. Bench the comparison set together.</li>
+                    <li>Invalid flags exit 2 up front. A <code>GET /api/version</code>
+                        preflight also exits 2, with no report, on a network failure or HTTP
+                        401/403; any other HTTP response, including 404 on cloud, means
+                        something answered. Individual model failures are ERROR rows and the
+                        run exits 0. Endpoint userinfo never reaches the outputs.</li>
                     <li><strong>Tokens are never invented.</strong> If usage is missing for
                         any quality call, that model's total is unknown (<code>?</code>), not
                         zero and not a partial sum.</li>

@@ -21,8 +21,12 @@ consistency ->  repeats, reversed choice-criteria order, an irrelevant
 
 It is a separate sibling of [`model-bench`](../model-bench/), not a mode of it:
 model-bench measures local text generation (cold load, decode tok/s, coding
-tasks); this measures decisions and latency per call. There is no shared
-library between them.
+tasks); this measures decisions and latency per call. They share plumbing
+only (`tools/_bench_common.py`: HTTP client, redaction, stats, tables,
+provenance, common flag validation) under a written contract,
+[`tools/BENCHES.md`](../BENCHES.md), with a mock conformance suite.
+`install.sh` copies the whole repo, so that works installed; copying this
+tool directory out by hand no longer does.
 
 No real-model run has been published yet, so this README shows the report
 shape, not results.
@@ -163,11 +167,23 @@ percentage points, median-quality-call latency ratio and token deltas, all
 computed from the run. A disagreements table lists every question where the
 models did not all predict the same thing.
 
-**Score** is `w_quality * accuracy + w_speed * (fastest latency / this
-model's latency)`, normalised within the run - the speed median when speed
-ran, otherwise the quality median. Defaults 0.6 / 0.4. `pareto` marks models
-nothing else beats on both accuracy and that latency. Because speed is
-normalised within the run, bench the comparison set together.
+**Score** is accuracy alone with `--quality-only` (latency is still
+reported, just not blended in) and speed alone with `--speed-only`.
+Otherwise it is `w_quality * accuracy + w_speed * (fastest latency / this
+model's latency)`, using median speed latency and normalised within the run
+to the fastest successful model. Defaults 0.6 / 0.4. `pareto` marks models
+nothing else beats on both accuracy and latency (the speed median when
+speed ran, else the quality median). Because speed is normalised within
+the run, bench the comparison set together.
+
+Contradictory or invalid flags exit 2 before the endpoint is contacted.
+The endpoint is then preflighted with `GET /api/version`: a network
+failure or HTTP 401/403 exits 2 with no report, while any other HTTP
+response (including 404, since that path may not exist on Ollama Cloud)
+means something answered, so the run proceeds. Individual model failures
+on a reachable server still become ERROR rows and the run exits 0.
+Userinfo in `--host` or `OLLAMA_HOST` is removed from console and output
+files, including the reproduce block.
 
 **Tokens** are never invented. `in tok` / `out tok` are quality totals; if
 usage is missing for any quality call, that model's total is reported as
