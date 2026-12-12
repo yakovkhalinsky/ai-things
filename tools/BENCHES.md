@@ -94,8 +94,16 @@ fast they were before failing.
   model-bench and per-question accuracy in decision-bench; speed is decode
   throughput in one and median call latency in the other. Same shape,
   deliberately not the same code.
-- `pareto` marks successful models nothing else beats on both quality and
-  speed/latency.
+- Both need a comparison: at least two **eligible** models -- successful,
+  with the metric(s) the mode scores (quality for `--quality-only`, speed
+  for `--speed-only`, both otherwise). Errored models keep 0 and never
+  count; a lone or metric-missing model gets `composite: null`, n/a in the
+  tables, blank in CSV, and a `composite_note` saying why. Raw metrics are
+  unchanged. Normalisation is over eligible models only.
+- `pareto` marks eligible models nothing else beats on both quality and
+  speed/latency, and is likewise null below two: a lone model is trivially
+  non-dominated, which would dress up no comparison as a win. Ties
+  dominate nobody, so equal models both stay on the frontier.
 
 ## Output layout and results.json
 
@@ -107,10 +115,18 @@ summary goes to stdout, progress and warnings to stderr. Markdown tables
 escape pipes and newlines in cell text.
 
 `results.json` is `{"run": {...}, "results": [...]}`. Common `run` fields:
-`utc`, `host`, `python`, `platform`, `ollama_env`, `argv`, `suite`,
-`speed_cases`, `repeats`, `weights`. Every result has at least `model`,
-`error`, `composite` and `pareto`. Everything else is each tool's own, and
-the conformance suite asserts only the common set.
+`utc`, `host`, `python`, `platform`, `server_version`, `endpoint`,
+`ollama_env`, `argv`, `suite`, `categories`, `tasks` (the filters),
+`task_ids` (what actually ran), `speed_cases`, `repeats`, `timeout`,
+`weights`, `warnings`. Every result has at least `model`, `error`,
+`composite`, `pareto`, `composite_eligible` and `composite_note`.
+Everything else is each tool's own, and the conformance suite asserts only
+the common set. CSV missing values are blank in both, never `-`; both CSVs
+end with `composite_note` and `error`, and `pareto` is `yes`/`no`/blank.
+
+Key names were unified in December 2026: model-bench's `ollama`/`url`/
+`labels` and decision-bench's `cases` are gone, with no compatibility
+shims. Anything parsing older results files needs the new names.
 
 ## Redaction
 
@@ -140,11 +156,6 @@ Deliberate, or at least owned:
 
 TODO if they ever start to matter, not current promises:
 
-- Provenance key names differ (`ollama`/`url`/`labels` against
-  `server_version`/`endpoint`/`cases`), and model-bench omits timeout,
-  warnings and filters from JSON.
-- CSV missing values are `-` in model-bench and blank in decision-bench,
-  and model-bench has no CSV error column.
 - `--suggest` strips comments in model-bench and prints `models.txt` whole
   in decision-bench.
 - `--self-test` output shape differs (task table plus harness checks

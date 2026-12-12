@@ -124,9 +124,12 @@ def grade_json_basic(text: str) -> tuple[bool, str]:
     if not isinstance(data, dict):
         return False, "not a JSON object"
     problems = []
+    if set(data) != {"name", "age", "fields"}:  # the prompt says exactly these keys
+        problems.append("keys")
     if not isinstance(data.get("name"), str) or "ada" not in data["name"].lower():
         problems.append("name")
-    if data.get("age") != 36:
+    if not isinstance(data.get("age"), int) or isinstance(data.get("age"), bool) \
+            or data.get("age") != 36:
         problems.append("age")
     fields = data.get("fields")
     if not (isinstance(fields, list) and len(fields) == 3 and all(isinstance(x, str) for x in fields)):
@@ -147,7 +150,8 @@ def grade_json_nested(text: str) -> tuple[bool, str]:
     if not (isinstance(items, list) and len(items) == 2):
         problems.append("items")
     elif not all(
-        isinstance(i, dict) and isinstance(i.get("sku"), str) and isinstance(i.get("qty"), int)
+        isinstance(i, dict) and isinstance(i.get("sku"), str)
+        and isinstance(i.get("qty"), int) and not isinstance(i.get("qty"), bool)
         for i in items
     ):
         problems.append("items shape")
@@ -190,8 +194,8 @@ def grade_prime_list(text: str) -> tuple[bool, str]:
         return False, f"not exactly 'n, n': {body[:80]!r}"
     nums = [int(match.group(1)), int(match.group(2))]
     primes = [n for n in nums if n > 1 and all(n % d for d in range(2, int(n ** 0.5) + 1))]
-    if len(primes) != 2:
-        return False, f"not both prime: {nums}"
+    if len(primes) != 2 or nums[0] == nums[1]:
+        return False, f"not two distinct primes: {nums}"
     return True, f"primes {nums}"
 
 
@@ -234,6 +238,8 @@ def grade_math(text: str) -> tuple[bool, str]:
 
 def grade_multiple_choice(text: str) -> tuple[bool, str]:
     body = strip_thinking(text).strip()
+    if re.fullmatch(r"[A-Da-d]", body):  # a lone lowercase letter is still the answer
+        body = body.upper()
     letters = re.findall(r"\b([A-D])\b", body)
     if not letters:
         return False, "no answer letter A-D"
@@ -243,7 +249,8 @@ def grade_multiple_choice(text: str) -> tuple[bool, str]:
 
 def grade_logic(text: str) -> tuple[bool, str]:
     line = last_nonempty_line(text).lower()
-    ok = "ana" in line and "fish" in line and "ben" not in line and "cleo" not in line
+    named = lambda name: bool(re.search(rf"\b{name}\b", line))  # not "banana"
+    ok = named("ana") and named("fish") and not named("ben") and not named("cleo")
     return (ok, f"final line: {line[:100]!r}")
 
 
@@ -298,7 +305,12 @@ def grade_sql(text: str) -> tuple[bool, str]:
         return False, f"sqlite: {exc}"
     finally:
         con.close()
-    normalized = [(str(r[0]), round(float(r[1]), 2)) for r in rows]
+    if any(len(r) != 2 for r in rows):
+        return False, f"want 2 columns (name, total), got rows={rows}"
+    try:
+        normalized = [(str(r[0]), round(float(r[1]), 2)) for r in rows]
+    except (TypeError, ValueError):
+        return False, f"total is not numeric: rows={rows}"
     expected = [("Ada", 250.0), ("Bob", 150.0)]
     return (normalized == expected, f"rows={normalized} want={expected}")
 
@@ -339,13 +351,16 @@ def grade_webapp_snake(text: str) -> tuple[bool, str, float]:
         "canvas": "<canvas" in low,
         "canvas size": bool(re.search(r"<canvas[^>]*(width|height)\s*=", low)),
         "inline script": bool(script.strip()),
-        "keydown": "keydown" in low,
-        "arrow keys": all(k in low for k in ("arrowup", "arrowdown", "arrowleft", "arrowright")),
+        "keydown": bool(re.search(
+            r"addEventListener\(\s*['\"]keydown['\"]|\.onkeydown\s*=", script)),
+        "arrow keys": all(k in script.lower()
+                          for k in ("arrowup", "arrowdown", "arrowleft", "arrowright")),
         "food": "food" in low,
         "score": "score" in low,
         "game over": "game over" in low or "gameover" in low,
         "restart": "restart" in low,
-        "loop": any(k in low for k in ("setinterval", "requestanimationframe", "settimeout")),
+        "loop": bool(re.search(
+            r"\b(setInterval|requestAnimationFrame|setTimeout)\s*\(", script)),
         "collision": bool((
             "wall" in low or "collision" in low
             or re.search(r"\.(x|y)\s*[<>]=?\s*0", low)

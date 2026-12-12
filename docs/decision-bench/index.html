@@ -297,7 +297,9 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                         alone with <code>--speed-only</code>, otherwise accuracy and speed
                         normalised to the fastest successful model <em>in the same run</em>,
                         0.6 / 0.4 by default; <code>pareto</code> marks models nothing else
-                        beats on both. Bench the comparison set together.</li>
+                        beats on both. Both need at least two eligible models; a lone
+                        model gets n/a, not a score normalised to itself. Bench the
+                        comparison set together.</li>
                     <li>Invalid flags exit 2 up front. A <code>GET /api/version</code>
                         preflight also exits 2, with no report, on a network failure or HTTP
                         401/403; any other HTTP response, including 404 on cloud, means
@@ -399,8 +401,6 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                         money needs prices the bench does not know and should not guess.</li>
                     <li><strong>More state shapes</strong> — longer states, nested JSON, and
                         cases where the deciding fact is far from the question.</li>
-                    <li><strong>Composite semantics</strong> — make single-model scores
-                        meaningful, or require at least two models for a score.</li>
                 </ul>
             </div>
         </div>

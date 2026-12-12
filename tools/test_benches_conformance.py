@@ -5,7 +5,7 @@ Stdlib only, no real models and no network beyond a mock Ollama on
 127.0.0.1:  python3 tools/test_benches_conformance.py
 Exits 0 only if both tools keep the shared contract.
 """
-import importlib.util, json, re, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import csv, importlib.util, json, re, os, shutil, socket, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -96,6 +96,8 @@ def run(tool,args,env=None):
 def latest(name):
  ds=sorted((OUT/name).glob("*")); assert ds,name; return ds[-1]
 def results(name): return json.loads((latest(name)/"results.json").read_text())
+def csv_rows(name):
+ with (latest(name)/"report.csv").open(newline="") as fh: return list(csv.DictReader(fh))
 def no_pw(name,r):
  files=[p for p in latest(name).rglob("*") if p.is_file()]
  return PW not in r.stdout+r.stderr and all(PW not in p.read_text(errors="replace") for p in files)
@@ -136,16 +138,23 @@ check("model reachable error row exit0",r.returncode==0 and any(x.get("error") f
 check("model digest kept when show fails",good["meta"].get("digest")=="digest-good",str(good["meta"]))
 check("model pipe escaped",(latest("m-normal")/"report.md").read_text().count("bad \\| pipe")>=1)
 check("model password nowhere",no_pw("m-normal",r))
-check("model redacted url kept",d["run"]["url"]==f"http://127.0.0.1:{PORT}" and d["run"]["ollama_env"]["OLLAMA_HOST"]==f"http://127.0.0.1:{PORT}")
-r=run("model-bench",["-m","good","--quality-only","--out",str(OUT/"m-quality")],env)
+check("model redacted endpoint kept",d["run"]["endpoint"]==f"http://127.0.0.1:{PORT}" and d["run"]["ollama_env"]["OLLAMA_HOST"]==f"http://127.0.0.1:{PORT}")
+r=run("model-bench",["-m","good","-m","llm-good","--quality-only","--out",str(OUT/"m-quality")],env)
 g=results("m-quality")["results"][0]
-check("model quality-only composite=quality (<1)",r.returncode==0 and g["composite"]==g["quality"]["score"]<1,str((g["composite"],g["quality"]["score"])))
+check("model quality-only composite=quality (<1), two models",r.returncode==0 and g["composite"]==g["quality"]["score"]<1,str((g["composite"],g["quality"]["score"])))
+r=run("model-bench",["-m","good","-m","llm-good","--repeats","1","--speed-cases","short","--task","json_basic","--out",str(OUT/"m-two")],env)
+d=results("m-two")
+check("model two-model composite present, ties pareto",r.returncode==0 and all(abs(x["composite"]-0.4)<1e-9 and x["pareto"] for x in d["results"]),str([(x["composite"],x["pareto"]) for x in d["results"]]))
+rows=csv_rows("m-normal"); err=[x for x in rows if x["model"]=="error-model"][0]; one=[x for x in rows if x["model"]=="good"][0]
+check("model single eligible n/a, CSV blanks+error+note",one["composite"]=="" and one["pareto"]=="" and "two eligible" in one["composite_note"] and "bad | pipe" in err["error"] and err["quality"]=="" and all(v!="-" for x in rows for v in x.values()),str(rows))
 
 # decision fast error + normal full regression
 COUNTS.clear()
 r=run("decision-bench",["-m","good","-m","fast-error","--host",HOST,"--repeats","1","--speed-cases","short","--no-consistency","--task",DT.TASKS[0]["id"],"--out",str(OUT/"d-error")])
 d=results("d-error"); good=[x for x in d["results"] if x["model"]=="good"][0]; err=[x for x in d["results"] if x["model"]=="fast-error"][0]
-check("decision fast error row exit0, composite unskewed",r.returncode==0 and err.get("error") and err["speed"]["latency_ms"]<good["speed"]["latency_ms"] and good["speed_norm"]==1.0 and good["composite"]==1.0,str((err.get("speed"),good.get("speed"),good.get("composite"))))
+check("decision fast error row exit0, single eligible n/a",r.returncode==0 and err.get("error") and err["speed"]["latency_ms"]<good["speed"]["latency_ms"] and good["composite"] is None and good["pareto"] is None and "two eligible" in good["composite_note"] and "score n/a" in r.stdout,str((err.get("speed"),good.get("speed"),good.get("composite"))))
+rows=csv_rows("d-error"); one=[x for x in rows if x["model"]=="good"][0]
+check("decision CSV blanks+error+note",one["composite"]=="" and one["pareto"]=="" and "two eligible" in one["composite_note"] and any("quality | exploded" in x["error"] for x in rows) and all(v!="-" for x in rows for v in x.values()),str(rows))
 check("decision pipe escaped","quality \\| exploded" in (latest("d-error")/"report.md").read_text())
 check("decision password nowhere",no_pw("d-error",r))
 check("decision reproduce redacted host kept",f"--host http://127.0.0.1:{PORT}" in (latest("d-error")/"report.md").read_text())
@@ -157,12 +166,13 @@ for x in d["results"]:
  exp=(1.0,28,63,280,0) if x["type"]=="decision" else (1.0,28,63,560,140)
  got=(m["accuracy"],m["cases_correct"],m["questions"],m["input_tokens"],m["output_tokens"])
  check(f"decision full regression {x['type']}",r.returncode==0 and got==exp,str(got))
+check("decision two-model composite present",all(x["composite"] is not None and x["pareto"] is not None for x in d["results"]),str([(x["composite"],x["pareto"]) for x in d["results"]]))
 prob=d["results"][0]["quality"]["metrics"]["probability"]
 check("decision full probability hand values",prob["brier"]==0 and prob["log_loss"]==0 and prob["ece"]==0 and prob["coverage_n"]==63,str(prob))
 check("decision full password nowhere",no_pw("d-full",r))
 check("LLM prompt exact keys, types separate, label only",bool(PROMPTS) and all('Question key: "' in x and "exactly these keys, no others:" in x and "the label only, never its description" in x and not re.search(r"(?m)^- \w+ \((choice|noul|score)\):",x) for x in PROMPTS if "Question key:" in x) and any('Label: "' in x for x in PROMPTS))
 
-r=run("decision-bench",["-m","good","--host",HOST,"--quality-only","--no-consistency","--out",str(OUT/"d-quality")])
+r=run("decision-bench",["-m","good","--llm","llm-good","--host",HOST,"--quality-only","--no-consistency","--out",str(OUT/"d-quality")])
 g=results("d-quality")["results"][0]
 # accuracy 1 here; <1 case is covered exactly in self-test
 check("decision quality-only composite=accuracy",r.returncode==0 and g["composite"]==g["quality"]["metrics"]["accuracy"])
@@ -177,15 +187,16 @@ for tool in ("model-bench","decision-bench"):
 
 r=run("model-bench",["-m","good","--suite","full","--repeats","1","--out",str(OUT/"m-full")],env)
 g=results("m-full")["results"][0]
-check("model full mock metrics",r.returncode==0 and g["quality"]["score"]==15/16
-      and g["speed"]["decode_tps"]==50.0 and abs(g["composite"]-0.9625)<1e-9,
+check("model full mock metrics, single model n/a",r.returncode==0 and g["quality"]["score"]==15/16
+      and g["speed"]["decode_tps"]==50.0 and g["composite"] is None and g["pareto"] is None,
       str((g["quality"]["score"],g["speed"]["decode_tps"],g["composite"])))
 check("model full password nowhere",no_pw("m-full",r))
-COMMON={"utc","host","python","platform","ollama_env","argv","suite","speed_cases","repeats","weights"}
+COMMON={"utc","host","python","platform","server_version","endpoint","ollama_env","argv","suite","categories","tasks","task_ids","speed_cases","repeats","timeout","weights","warnings"}
 for name in ("m-full","d-full"):
  d=results(name)
  check(f"{name} common results.json fields",COMMON <= set(d["run"]) and isinstance(d["results"],list)
-       and all({"model","error","composite","pareto"} <= set(x) for x in d["results"]),
+       and not ({"ollama","url","labels","cases"} & set(d["run"])) and d["run"]["task_ids"]
+       and all({"model","error","composite","pareto","composite_eligible","composite_note"} <= set(x) for x in d["results"]),
        str(sorted(d["run"])))
 if all(checks): shutil.rmtree(OUT,ignore_errors=True)
 print(f"\n{sum(checks)}/{len(checks)} conformance checks passed")

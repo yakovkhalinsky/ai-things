@@ -515,15 +515,41 @@ def bench_quality(model, args, suite_tasks, think, response_dir: Path) -> dict:
 
 
 def composite(results, args):
-    speeds = [r["speed"]["decode_tps"] for r in results
-              if r.get("speed") and not r.get("error")]
-    best = max((s for s in speeds if s), default=0)
+    """Score only a comparison: at least two eligible models.
+
+    Eligible means successful with the metric(s) this mode scores -- quality
+    for --quality-only, decode speed for --speed-only, both otherwise.
+    Errored models keep 0; a lone or metric-missing model gets null and a
+    note, because a score normalised to itself says nothing.
+    """
+    eligible = []
+    for r in results:
+        quality = (r.get("quality") or {}).get("score")
+        decode = (r.get("speed") or {}).get("decode_tps") or 0
+        missing = []
+        if not args.speed_only and quality is None:
+            missing.append("quality")
+        if not args.quality_only and not decode:
+            missing.append("speed")
+        r["composite_eligible"] = not r.get("error") and not missing
+        r["composite_note"] = (f"missing {' and '.join(missing)} metric"
+                               if missing and not r.get("error") else None)
+        if r["composite_eligible"]:
+            eligible.append(r)
+    best = max(((r.get("speed") or {}).get("decode_tps") or 0 for r in eligible),
+               default=0)
     for r in results:
         if r.get("error"):
             r["composite"] = 0.0
             r["speed_norm"] = 0.0
             continue
-        quality = r.get("quality", {}).get("score", 0.0)
+        if not r["composite_eligible"] or len(eligible) < 2:
+            if r["composite_eligible"]:
+                r["composite_note"] = "needs at least two eligible models"
+            r["composite"] = None
+            r["speed_norm"] = None
+            continue
+        quality = r["quality"]["score"] if not args.speed_only else 0.0
         decode = (r.get("speed") or {}).get("decode_tps") or 0
         speed_norm = (decode / best) if best else 0.0
         if args.speed_only:
@@ -538,26 +564,49 @@ def composite(results, args):
 
 
 def mark_pareto(results) -> None:
+    """Frontier among eligible models; null below two, like the composite.
+
+    A lone model is trivially non-dominated, which would dress up no
+    comparison as a win. Ties dominate nobody, so equal models both stay.
+    """
+    eligible = [r for r in results if r.get("composite_eligible")]
     for r in results:
         if r.get("error"):
             r["pareto"] = False
             continue
+        if r not in eligible or len(eligible) < 2:
+            r["pareto"] = None
+            continue
         r["pareto"] = True
-        q = r.get("quality", {}).get("score", 0.0)
+        q = (r.get("quality") or {}).get("score") or 0.0
         s = (r.get("speed") or {}).get("decode_tps") or 0
-        for other in results:
-            if other is r or other.get("error"):
+        for other in eligible:
+            if other is r:
                 continue
-            oq = other.get("quality", {}).get("score", 0.0)
+            oq = (other.get("quality") or {}).get("score") or 0.0
             os_ = (other.get("speed") or {}).get("decode_tps") or 0
             if oq >= q and os_ >= s and (oq > q or os_ > s):
                 r["pareto"] = False
                 break
 
 
+def _sorted(results):
+    return sorted(results, key=lambda r: (bool(r.get("error")),
+                                          r.get("composite") is None,
+                                          -(r.get("composite") or 0.0)))
+
+
+def _score_cell(r) -> str:
+    return "n/a" if r.get("composite") is None else fmt(100 * r["composite"], 1)
+
+
+def _pareto_cell(r) -> str:
+    return "n/a" if r.get("pareto") is None else ("yes" if r["pareto"] else "")
+
+
 def summary_rows(results, args):
     rows = []
-    for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+    for r in _sorted(results):
         if r.get("error"):
             rows.append([r["model"], "ERROR"] + ["-"] * 11)
             continue
@@ -576,8 +625,8 @@ def summary_rows(results, args):
             fmt(r.get("vram_mib"), 0),
             fmt(r.get("gpu_pct"), 0, "-"),
             str(truncated) if not args.speed_only else "-",
-            fmt(100 * r.get("composite", 0), 1),
-            "yes" if r.get("pareto") else "",
+            _score_cell(r),
+            _pareto_cell(r),
             meta.get("parameter_size") or "?",
             meta.get("quantization") or "?",
         ])
@@ -619,7 +668,10 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
         "",
         "`score` is quality alone with --quality-only, speed alone with "
         "`--speed-only`, otherwise the weighted quality score plus decode throughput normalised "
-        "to the fastest model in this run. `pareto` marks models that no other "
+        "to the fastest model in this run. Both `score` and `pareto` need at "
+        "least two eligible models (successful, with the metrics this mode "
+        "scores); otherwise they are n/a and `composite_note` says why. "
+        "`pareto` marks models that no other "
         "model beats on both quality and speed. Speed is the median of warm runs "
         "after a discarded warmup; `load s` is the cold load of the first request. "
         "`trunc` counts tasks that hit their token budget; those are always failed.",
@@ -627,7 +679,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
     ]
 
     model_rows = []
-    for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+    for r in _sorted(results):
         meta = r.get("meta") or {}
         digest = meta.get("digest") or "?"
         if len(digest) > 23:
@@ -646,7 +698,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
     if not args.speed_only:
         cats = sorted({c for r in results for c in (r.get("quality") or {}).get("categories", {})})
         rows = []
-        for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+        for r in _sorted(results):
             quality = r.get("quality") or {}
             cats_data = quality.get("categories", {})
             row = [r["model"], f"{fmt(100 * quality.get('score', 0), 0)}%"]
@@ -659,7 +711,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
                            ["---", "---:"] + ["---:"] * len(cats)), ""]
 
         cost_rows = []
-        for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+        for r in _sorted(results):
             recs = (r.get("quality") or {}).get("records", [])
             if not recs:
                 continue
@@ -684,7 +736,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
     if not args.quality_only:
         cases = [c.strip() for c in args.speed_cases.split(",") if c.strip() in SPEED_CASES]
         rows = []
-        for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+        for r in _sorted(results):
             speed = r.get("speed") or {}
             by_case = speed.get("by_case", {})
             row = [r["model"]]
@@ -711,7 +763,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
             return f"{min(values):.1f}–{max(values):.1f}%"
 
         lines += ["Within-case variance across repeats (coefficient of variation):", ""]
-        for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+        for r in _sorted(results):
             by_case = (r.get("speed") or {}).get("by_case", {})
             decode_cvs = [c.get("decode_cv") for c in by_case.values() if c.get("decode_cv") is not None]
             prefill_cvs = [c.get("prefill_cv") for c in by_case.values() if c.get("prefill_cv") is not None]
@@ -763,20 +815,24 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
             "host": host,
             "python": platform.python_version(),
             "platform": platform.platform(),
-            "ollama": version,
-            "url": redact_url(OLLAMA),
+            "server_version": version,
+            "endpoint": redact_url(OLLAMA),
             "ollama_env": common.ollama_env(),
             "argv": args.argv,
             "suite": args.suite,
+            "categories": args.category,
+            "tasks": args.task,
+            "task_ids": [t["id"] for t in suite_tasks],
             "speed_cases": args.speed_cases,
             "repeats": args.repeats,
+            "timeout": args.timeout,
             "num_ctx": args.num_ctx,
             "num_predict": args.num_predict,
             "temperature": args.temperature,
             "seed": args.seed,
             "no_think": args.no_think,
             "weights": {"quality": args.w_quality, "speed": args.w_speed},
-            "labels": [t["id"] for t in suite_tasks],
+            "warnings": warnings,
         },
         "results": results,
     }
@@ -785,26 +841,32 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
 
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["model", "quality", "decode_tps", "prefill_tps", "ttft_ms",
-                         "load_s", "vram_mib", "gpu_pct", "trunc", "composite", "pareto",
-                         "params", "quant", "suite", "num_ctx", "digest"])
-        for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+        fields = ["model", "quality", "decode_tps", "prefill_tps", "ttft_ms",
+                  "load_s", "vram_mib", "gpu_pct", "trunc", "composite", "pareto",
+                  "params", "quant", "suite", "num_ctx", "digest",
+                  "composite_note", "error"]
+        writer.writerow(fields)
+        for r in _sorted(results):
             if r.get("error"):
-                writer.writerow([r["model"], "ERROR"] + [""] * 14)
+                writer.writerow([r["model"]] + [""] * (len(fields) - 2) + [r["error"]])
                 continue
             speed = r.get("speed") or {}
             quality = r.get("quality") or {}
             meta = r.get("meta") or {}
             truncated = sum(1 for rec in quality.get("records", []) if rec.get("truncated"))
             writer.writerow([
-                r["model"], "" if args.speed_only else f"{quality.get('score', 0):.3f}", fmt(speed.get("decode_tps")),
-                fmt(speed.get("prefill_tps"), 0), fmt(speed.get("ttft_ms"), 0),
-                fmt(r.get("load_s"), 2), fmt(r.get("vram_mib"), 0),
-                fmt(r.get("gpu_pct"), 0, ""), truncated,
-                f"{r.get('composite', 0):.3f}",
-                "yes" if r.get("pareto") else "", meta.get("parameter_size") or "",
+                r["model"],
+                "" if args.speed_only or quality.get("score") is None
+                else f"{quality['score']:.3f}",
+                fmt(speed.get("decode_tps"), 1, ""),
+                fmt(speed.get("prefill_tps"), 0, ""), fmt(speed.get("ttft_ms"), 0, ""),
+                fmt(r.get("load_s"), 2, ""), fmt(r.get("vram_mib"), 0, ""),
+                fmt(r.get("gpu_pct"), 0, ""), "" if args.speed_only else truncated,
+                "" if r.get("composite") is None else f"{r['composite']:.3f}",
+                "" if r.get("pareto") is None else ("yes" if r["pareto"] else "no"),
+                meta.get("parameter_size") or "",
                 meta.get("quantization") or "", args.suite, args.num_ctx,
-                meta.get("digest") or "",
+                meta.get("digest") or "", r.get("composite_note") or "", "",
             ])
     return json_path, md_path, csv_path
 
@@ -873,6 +935,83 @@ def run_one(model: str, args, suite_tasks, response_dir: Path) -> dict:
 
 # --- self test -------------------------------------------------------------
 
+def _adversarial_cases():
+    """(task id, label, should pass, output): fenced and prose-wrapped where
+    the grader promises tolerance, truncated and near-miss where it must not.
+    Strict-format tasks get no tolerance cases -- format is what they test."""
+    ref = {t["id"]: t["reference"] for t in taskmod.TASKS}
+    fence = lambda lang, body: f"```{lang}\n{body}\n```"  # noqa: E731
+    snake = ref["webapp_snake"]
+    return [
+        ("json_basic", "fenced", True, fence("json", ref["json_basic"])),
+        ("json_basic", "prose-wrapped", True, f"Sure: {ref['json_basic']} Done."),
+        ("json_basic", "truncated", False, ref["json_basic"][:-12]),
+        ("json_basic", "extra key", False, ref["json_basic"][:-1] + ', "extra": 1}'),
+        ("json_basic", "age as float", False, ref["json_basic"].replace("36", "36.0")),
+        ("json_basic", "near-miss age", False, ref["json_basic"].replace("36", "37")),
+        ("json_nested", "fenced", True, fence("json", ref["json_nested"])),
+        ("json_nested", "qty as bool", False, ref["json_nested"].replace('"qty": 2', '"qty": true')),
+        ("json_nested", "paid as string", False, ref["json_nested"].replace("true", '"true"')),
+        ("instr_words", "thinking block", True, "<think>hmm</think>" + ref["instr_words"]),
+        ("instr_words", "fenced", False, fence("", ref["instr_words"])),
+        ("instr_words", "over the cap", False,
+         ref["instr_words"] + " and that is really all there is to say about it today"),
+        ("instr_bullets", "heading added", False, "Benefits:\n" + ref["instr_bullets"]),
+        ("instr_bullets", "nine-word line", False,
+         "- one two three four five six seven eight nine\n- short\n- short"),
+        ("instr_prime", "other primes", True, "11, 13"),
+        ("instr_prime", "prose", False, "Two primes are 2, 3"),
+        ("instr_prime", "duplicate", False, "2, 2"),
+        ("instr_prime", "not prime", False, "2, 4"),
+        ("code_fizzbuzz", "prose around fence", True,
+         "Here is the function:\n" + ref["code_fizzbuzz"] + "\nHope that helps."),
+        ("code_fizzbuzz", "unfenced after prose", True,
+         "Sure thing.\ndef fizzbuzz(n):\n    return ['FizzBuzz' if i % 15 == 0 else "
+         "'Fizz' if i % 3 == 0 else 'Buzz' if i % 5 == 0 else str(i) "
+         "for i in range(1, n + 1)]"),
+        ("code_fizzbuzz", "prints, no function", False,
+         fence("python", 'print(["1", "2", "Fizz", "4", "Buzz"])')),
+        ("code_fizzbuzz", "ints not strings", False,
+         fence("python", "def fizzbuzz(n):\n    return list(range(1, n + 1))")),
+        ("code_fizzbuzz", "truncated", False, ref["code_fizzbuzz"][:90]),
+        ("code_slugify", "does not strip", False,
+         fence("python", "import re\ndef slugify(s):\n"
+               "    return re.sub(r'[^a-z0-9]+', '-', s.lower())")),
+        ("code_bugfix", "sorted, order lost", False,
+         fence("python", "def unique(items):\n    return sorted(set(items))")),
+        ("reason_math", "prose-wrapped", True, "The answer is 6."),
+        ("reason_math", "near miss", False, "7"),
+        ("reason_mc", "prose-wrapped", True, "The answer is D"),
+        ("reason_mc", "lone lowercase", True, "d"),
+        ("reason_mc", "wrong letter", False, "A"),
+        ("reason_logic", "reasoning then answer", True,
+         "Ben has the dog, so Ana or Cleo has the fish.\nAna owns the fish."),
+        ("reason_logic", "banana is not Ana", False, "Banana owns the fish."),
+        ("reason_logic", "wrong owner", False, "Cleo owns the fish."),
+        ("extract_invoice", "fenced", True, fence("json", ref["extract_invoice"])),
+        ("extract_invoice", "near-miss total", False,
+         ref["extract_invoice"].replace("1284.50", "1284.05")),
+        ("extract_invoice", "wrong date shape", False,
+         ref["extract_invoice"].replace("2025-03-15", "15/03/2025")),
+        ("summarize_facts", "over the cap", False, "ARPANET 1969 " + "word " * 30),
+        ("summarize_facts", "list", False, "- ARPANET began in 1969."),
+        ("sql_top_customers", "wrong order", False,
+         ref["sql_top_customers"].replace("DESC", "ASC")),
+        ("sql_top_customers", "one column", False, "SELECT name FROM customers LIMIT 2"),
+        ("sql_top_customers", "extra column", False,
+         ref["sql_top_customers"].replace("AS total", "AS total, 1")),
+        ("sql_top_customers", "truncated", False, "SELECT c.name, SUM("),
+        ("webapp_snake", "prose and fence", True, "Here you go:\n" + fence("html", snake)),
+        ("webapp_snake", "truncated", False, snake[:len(snake) // 2]),
+        ("webapp_snake", "external script", False,
+         snake.replace("</body>", '<script src="https://example.test/x.js"></script></body>')),
+        ("webapp_snake", "keyword-stuffed", False,
+         '<canvas width="400"></canvas><script>const s = "keydown ArrowUp ArrowDown '
+         'ArrowLeft ArrowRight food score game over restart setInterval wall self";'
+         "</script>"),
+    ]
+
+
 def self_test() -> int:
     failures = 0
     print(f"{'task':<20s} {'reference':<10s} {'empty':<7s} {'garbage':<8s} detail")
@@ -910,22 +1049,59 @@ def self_test() -> int:
               f"{'ok' if not empty_ok else 'FAIL':<7s} "
               f"{'ok' if not junk_ok else 'FAIL':<8s} "
               f"{ref_detail if not ref_ok else (junk_detail if junk_ok else '')}")
-    # Harness behaviour shared by copy with decision-bench.
-    def harness(name, ok):
-        nonlocal failures
-        failures += 0 if ok else 1
-        print(f"{'ok  ' if ok else 'FAIL'}  {name}")
+    checks = 0
 
+    def harness(name, ok, detail=""):
+        nonlocal failures, checks
+        checks += 1
+        failures += 0 if ok else 1
+        print(f"{'ok  ' if ok else 'FAIL'}  {name}" + (f"  {detail}" if detail and not ok else ""))
+
+    by_id = {t["id"]: t for t in taskmod.TASKS}
+    for task_id, label, should_pass, output in _adversarial_cases():
+        try:
+            verdict = by_id[task_id]["grader"](output)
+            ok, detail = bool(verdict[0]) == should_pass, verdict[1]
+        except Exception as exc:  # noqa: BLE001 - a raising grader is a failure
+            ok, detail = False, f"raised {exc!r}"
+        harness(f"adversarial {task_id}: {label}", ok, detail)
+
+    # Harness behaviour shared by copy with decision-bench.
     fake = argparse.Namespace(speed_only=False, quality_only=False,
                               w_quality=0.6, w_speed=0.4)
     rows = [{"model": "good", "error": None, "quality": {"score": 0.5},
              "speed": {"decode_tps": 50.0}},
+            {"model": "slow", "error": None, "quality": {"score": 0.5},
+             "speed": {"decode_tps": 25.0}},
             {"model": "fast-error", "error": "boom", "speed": {"decode_tps": 1000.0}}]
     harness("composite excludes errored models",
-            composite(rows, fake) == 50.0 and abs(rows[0]["composite"] - 0.7) < 1e-9)
+            composite(rows, fake) == 50.0 and abs(rows[0]["composite"] - 0.7) < 1e-9
+            and abs(rows[1]["composite"] - 0.5) < 1e-9)
     fake.quality_only = True
     composite(rows, fake)
     harness("quality-only composite is quality alone", rows[0]["composite"] == 0.5)
+    fake.quality_only = False
+    lone = [rows[0], rows[2]]
+    composite(lone, fake)
+    mark_pareto(lone)
+    harness("single eligible model: composite and pareto n/a",
+            lone[0]["composite"] is None and lone[0]["pareto"] is None
+            and "two eligible" in lone[0]["composite_note"])
+    missing = [{"model": "no-speed", "error": None, "quality": {"score": 1.0}},
+               {"model": "a", "error": None, "quality": {"score": 0.5},
+                "speed": {"decode_tps": 50.0}},
+               {"model": "b", "error": None, "quality": {"score": 0.5},
+                "speed": {"decode_tps": 50.0}}]
+    composite(missing, fake)
+    mark_pareto(missing)
+    harness("missing metric ineligible; ties both pareto",
+            missing[0]["composite"] is None and missing[0]["pareto"] is None
+            and missing[1]["pareto"] and missing[2]["pareto"])
+    fake.speed_only = True
+    composite(missing, fake)
+    harness("speed-only needs speed, not quality",
+            missing[0]["composite"] is None and missing[1]["composite"] == 1.0)
+    fake.speed_only = False
     harness("md_table escapes pipes and newlines",
             "a\\|b c" in md_table(["x"], [["a|b\nc"]]))
     endpoint = "https://user:dummy-password@example.test:11434"
@@ -937,7 +1113,7 @@ def self_test() -> int:
     if failures:
         print(f"{failures} task(s)/check(s) failed the self-test", file=sys.stderr)
         return 1
-    print(f"all {len(taskmod.TASKS)} tasks and harness checks passed the self-test")
+    print(f"all {len(taskmod.TASKS)} tasks and {checks} harness checks passed the self-test")
     return 0
 
 
@@ -1126,6 +1302,9 @@ def main(argv: list[str]) -> int:
     print("\n" + console_table(SUMMARY_HEADERS, rows,
                                ["<", ">", ">", ">", ">", ">", ">", ">", ">", ">",
                                 "^", "<", "<"]))
+    for r in results:
+        if r.get("composite_note"):
+            print(f"score n/a for {r['model']}: {r['composite_note']}")
     print(f"\nwrote {md_path}\n      {json_path}\n      {csv_path}", file=sys.stderr)
     if warnings:
         print("\nwarnings:", file=sys.stderr)

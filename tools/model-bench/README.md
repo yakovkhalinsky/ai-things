@@ -111,6 +111,9 @@ when switching models.
 - The report lists each model's **digest**, and `results.json` records
   Python/platform, GPU driver/CUDA, and selected `OLLAMA_*` variables, so a moved
   model tag is visible.
+  Provenance keys were unified with decision-bench in December 2026
+  (`server_version`, `endpoint`, `task_ids`, plus timeout, filters and
+  warnings); the old `ollama`/`url`/`labels` are gone, no shims.
 - `max rep` in the quality-cost table is the highest 8-gram repetition ratio
   among a model's outputs. High values usually mean a loop; it is diagnostic,
   not a pass/fail rule.
@@ -149,14 +152,18 @@ column. The categories are:
 | `webapp` | a single-file Snake game: structure, JS syntax, optional browser run |
 
 `--suite quick` runs 8 tasks (~1 min/model); `--suite full` runs all 15.
-`--self-test` asserts every grader accepts its reference answer and rejects
-empty/garbage output, so a broken grader can't quietly pass everything.
+`--self-test` asserts every grader accepts its reference answer, rejects
+empty/garbage output, and survives adversarial cases -- fenced and
+prose-wrapped where tolerance is promised, truncated and near-miss where it
+is not -- so a broken grader can't quietly pass everything.
 
 **Score** is `w_quality * quality + w_speed * (decode / fastest decode in this
 run)`. Defaults 0.6 / 0.4; override with `--w-quality` / `--w-speed`. Because
 speed is normalised within the run, always compare models that were benched
 together. `pareto` marks models that nothing else beats on both quality and
-speed - the useful frontier when you don't want to pick weights.
+speed - the useful frontier when you don't want to pick weights. Both need
+at least two eligible models (successful, with the metrics the mode scores);
+a lone model gets n/a and a note, not a score normalised to itself.
 
 ## Task filters
 
@@ -258,10 +265,6 @@ harness first.
   quality tasks still run once each.
 - **Harder coverage** — repo-level/multi-file coding, multi-turn conversations,
   tool calling, and long-context retrieval.
-- **Adversarial self-test** — fenced, prose-wrapped, truncated, and near-miss
-  outputs, not just a reference answer and garbage.
 - **Run comparison** — a `--compare results.json` mode and a baseline view.
-- **Composite semantics** — make single-model scores meaningful, or require at
-  least two models for a score.
 - **Execution isolation** — containerise generated code and browser checks, and
   drop the headless browser's `--no-sandbox`.

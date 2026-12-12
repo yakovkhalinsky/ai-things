@@ -278,7 +278,8 @@ Return only the complete HTML file in a single ```html code block. No explanatio
                     <li>Speed is normalised to the fastest successful model <em>in the same
                         run</em>, so bench the comparison set together. Score is quality alone
                         with <code>--quality-only</code> and speed alone with
-                        <code>--speed-only</code>.</li>
+                        <code>--speed-only</code>. Score and Pareto need at least two
+                        eligible models; a lone model gets n/a.</li>
                     <li>Invalid or contradictory flags, and an unreachable Ollama, exit 2
                         with no report. One model failing on a reachable server is an ERROR
                         row and the run exits 0. Userinfo in <code>OLLAMA_HOST</code> never
@@ -286,8 +287,9 @@ Return only the complete HTML file in a single ```html code block. No explanatio
                     <li><strong>Quality</strong> is a weighted score. Most tasks are
                         pass/fail; the whole-app task earns partial credit. No LLM judge;
                         every task has a deterministic grader, and <code>--self-test</code>
-                        checks each grader against reference answers and rejects
-                        empty/garbage output.</li>
+                        checks each grader against reference answers, empty/garbage
+                        output, and adversarial cases — fenced, prose-wrapped,
+                        truncated and near-miss.</li>
                     <li><strong>Provenance</strong> — the report lists each model's digest,
                         and <code>results.json</code> also records Python/platform, the GPU
                         driver and CUDA version, and relevant <code>OLLAMA_*</code>
@@ -357,13 +359,8 @@ Return only the complete HTML file in a single ```html code block. No explanatio
                     <li><strong>Harder coverage</strong> — repo-level and multi-file coding
                         tasks, multi-turn conversations, tool calling, and long-context
                         retrieval.</li>
-                    <li><strong>Adversarial self-test</strong> — fenced, prose-wrapped,
-                        truncated, and near-miss outputs, not just a reference answer and
-                        garbage.</li>
                     <li><strong>Run comparison</strong> — a <code>--compare results.json</code>
                         mode and a baseline/regression view across runs.</li>
-                    <li><strong>Composite semantics</strong> — make single-model scores
-                        meaningful, or require at least two models for a score.</li>
                     <li><strong>Execution isolation</strong> — run generated code and browser
                         checks in a container, and drop the headless browser's
                         <code>--no-sandbox</code>.</li>

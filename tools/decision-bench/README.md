@@ -106,6 +106,10 @@ Results land in `results/<UTC timestamp>[-label]/` next to `bench.py`, unless
 | `report.csv` | one row per model, ready for a spreadsheet |
 | `responses/<type>-<model>/<case>.json` | the exact request and response for every call, consistency probes included |
 
+Provenance keys were unified with model-bench in December 2026: the run's
+case ids are `task_ids`, not `cases`, with no shim for the old name. See
+`tools/BENCHES.md` for the common set.
+
 The console prints the same summary table the report leads with - one table for
 both model types, with a `type` column:
 
@@ -176,7 +180,9 @@ Otherwise it is `w_quality * accuracy + w_speed * (fastest latency / this
 model's latency)`, using median speed latency and normalised within the run
 to the fastest successful model. Defaults 0.6 / 0.4. `pareto` marks models
 nothing else beats on both accuracy and latency (the speed median when
-speed ran, else the quality median). Because speed is normalised within
+speed ran, else the quality median). Both need at least two eligible models
+(successful, with the metrics the mode scores); a lone model gets n/a and a
+note, not a score normalised to itself. Because speed is normalised within
 the run, bench the comparison set together.
 
 Contradictory or invalid flags exit 2 before the endpoint is contacted.
@@ -335,5 +341,3 @@ Known gaps, roughly in priority order.
   the bench does not know and should not guess.
 - **More state shapes** - longer states, nested JSON, and cases where the
   deciding fact is far from the question.
-- **Composite semantics** - make single-model scores meaningful, or require at
-  least two models for a score.

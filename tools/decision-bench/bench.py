@@ -967,37 +967,69 @@ def composite_latency(result: dict) -> float | None:
 
 
 def composite(results, args):
-    latencies = [composite_latency(r) for r in results if not r.get("error")]
-    fastest = min((v for v in latencies if v), default=None)
+    """Score only a comparison: at least two eligible models.
+
+    Eligible means successful with the metric(s) this mode scores --
+    accuracy for --quality-only, latency for --speed-only, both otherwise.
+    Errored models keep 0; a lone or metric-missing model gets null and a
+    note, because a score normalised to itself says nothing.
+    """
+    eligible = []
+    for r in results:
+        r["latency_ms"] = None if r.get("error") else composite_latency(r)
+        missing = []
+        if not args.speed_only and metrics_of(r).get("accuracy") is None:
+            missing.append("quality")
+        if not args.quality_only and not r["latency_ms"]:
+            missing.append("speed")
+        r["composite_eligible"] = not r.get("error") and not missing
+        r["composite_note"] = (f"missing {' and '.join(missing)} metric"
+                               if missing and not r.get("error") else None)
+        if r["composite_eligible"]:
+            eligible.append(r)
+    fastest = min((r["latency_ms"] for r in eligible if r["latency_ms"]),
+                  default=None)
     for r in results:
         if r.get("error"):
-            r.update({"composite": 0.0, "speed_norm": 0.0, "latency_ms": None})
+            r.update({"composite": 0.0, "speed_norm": 0.0})
             continue
-        latency = composite_latency(r)
+        if not r["composite_eligible"] or len(eligible) < 2:
+            if r["composite_eligible"]:
+                r["composite_note"] = "needs at least two eligible models"
+            r.update({"composite": None, "speed_norm": None})
+            continue
+        latency = r["latency_ms"]
         speed_norm = (fastest / latency) if fastest and latency else 0.0
         accuracy = metrics_of(r).get("accuracy")
-        if args.speed_only or accuracy is None:
+        if args.speed_only:
             score = speed_norm
-        elif args.quality_only or not latency:
+        elif args.quality_only:
             score = accuracy
         else:
             score = args.w_quality * accuracy + args.w_speed * speed_norm
-        r.update({"composite": score, "speed_norm": speed_norm, "latency_ms": latency})
+        r.update({"composite": score, "speed_norm": speed_norm})
     return fastest
 
 
 def mark_pareto(results) -> None:
     """Pareto on accuracy (higher better) against composite latency
-    (lower better). Speed-only runs have no accuracy, so the fastest
-    model is the frontier."""
+    (lower better), among eligible models with a latency. Speed-only runs
+    have no accuracy, so the fastest model is the frontier. Null below two,
+    like the composite: a lone model is trivially non-dominated, which
+    would dress up no comparison as a win. Ties dominate nobody."""
+    eligible = [r for r in results
+                if r.get("composite_eligible") and r.get("latency_ms")]
     for r in results:
-        if r.get("error") or not r.get("latency_ms"):
+        if r.get("error"):
             r["pareto"] = False
+            continue
+        if r not in eligible or len(eligible) < 2:
+            r["pareto"] = None
             continue
         r["pareto"] = True
         accuracy = metrics_of(r).get("accuracy") or 0.0
-        for other in results:
-            if other is r or other.get("error") or not other.get("latency_ms"):
+        for other in eligible:
+            if other is r:
                 continue
             other_accuracy = metrics_of(other).get("accuracy") or 0.0
             if other_accuracy >= accuracy and other["latency_ms"] <= r["latency_ms"] \
@@ -1031,7 +1063,7 @@ def token_cell(metrics: dict, field: str, args) -> str:
 
 def summary_rows(results, args):
     rows = []
-    for r in sorted(results, key=lambda x: x.get("composite", 0), reverse=True):
+    for r in _sorted(results):
         if r.get("error"):
             rows.append([r["model"], r["type"], "ERROR"] + ["-"] * 9)
             continue
@@ -1048,8 +1080,8 @@ def summary_rows(results, args):
             token_cell(m, "input_tokens", args),
             token_cell(m, "output_tokens", args),
             "-" if args.speed_only else str(m.get("invalid", 0)),
-            fmt(100 * r.get("composite", 0), 1),
-            "yes" if r.get("pareto") else "",
+            "n/a" if r.get("composite") is None else fmt(100 * r["composite"], 1),
+            "n/a" if r.get("pareto") is None else ("yes" if r["pareto"] else ""),
         ])
     return rows
 
@@ -1059,7 +1091,9 @@ SUMMARY_HEADERS = ["model", "type", "accuracy", "cases", "brier", "ece", "ms/cal
 
 
 def _sorted(results):
-    return sorted(results, key=lambda x: x.get("composite", 0), reverse=True)
+    return sorted(results, key=lambda r: (bool(r.get("error")),
+                                          r.get("composite") is None,
+                                          -(r.get("composite") or 0.0)))
 
 
 def _cell_breakdown(cell: dict | None) -> str:
@@ -1112,6 +1146,9 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
         "not blended in), speed alone with --speed-only, otherwise accuracy "
         "and speed normalised to the fastest model in this run (fastest median "
         "speed latency divided by this model's), at the weights above. "
+        "Both `score` and `pareto` need at least two eligible models "
+        "(successful, with the metrics this mode scores); otherwise they "
+        "are n/a and `composite_note` says why. "
         "`pareto` marks models no other model "
         "beats on both accuracy and latency (the speed median when speed ran, "
         "else the quality median).",
@@ -1261,7 +1298,7 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
 
     lines += ["## Speed detail", ""]
     if args.quality_only:
-        lines += ["Not run (--quality-only); the composite used the quality median.", ""]
+        lines += ["Not run (--quality-only); latency above is the quality median.", ""]
     else:
         cases = [c.strip() for c in args.speed_cases.split(",") if c.strip()]
         rows = []
@@ -1385,7 +1422,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
             "suite": args.suite,
             "categories": args.category,
             "tasks": args.task,
-            "cases": [t["id"] for t in suite_tasks],
+            "task_ids": [t["id"] for t in suite_tasks],
             "questions": sum(len(t["questions"]) for t in suite_tasks),
             "speed_cases": args.speed_cases,
             "repeats": args.repeats,
@@ -1411,7 +1448,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
               "score_mae_predicted_index", "score_mae_expected", "median_quality_ms",
               "median_speed_ms", "input_tokens", "output_tokens", "invalid",
               "probability_invalid", "composite", "pareto", "params", "quant",
-              "suite", "digest", "error"]
+              "suite", "digest", "composite_note", "error"]
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(fields)
@@ -1438,9 +1475,11 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
                 "" if m.get("input_tokens") is None else m["input_tokens"],
                 "" if m.get("output_tokens") is None else m["output_tokens"],
                 m.get("invalid", ""), m.get("probability_invalid", ""),
-                f"{r.get('composite', 0):.4f}", "yes" if r.get("pareto") else "",
+                num(r.get("composite")),
+                "" if r.get("pareto") is None else ("yes" if r["pareto"] else "no"),
                 meta.get("parameter_size") or "", meta.get("quantization") or "",
-                args.suite, meta.get("digest") or "", "",
+                args.suite, meta.get("digest") or "",
+                r.get("composite_note") or "", "",
             ])
     return json_path, md_path, csv_path
 
@@ -1696,13 +1735,30 @@ def self_test() -> int:
     rows = [{"model": "good", "type": "decision", "error": None,
              "speed": {"latency_ms": 100.0},
              "quality": {"metrics": {"accuracy": 0.5, "median_latency_ms": 10.0}}},
+            {"model": "slow", "type": "llm", "error": None,
+             "speed": {"latency_ms": 200.0},
+             "quality": {"metrics": {"accuracy": 0.5, "median_latency_ms": 20.0}}},
             {"model": "fast-error", "type": "decision", "error": "boom",
              "speed": {"latency_ms": 1.0}}]
     check("composite excludes errored models",
-          composite(rows, fake) == 100.0 and approx(rows[0]["composite"], 0.7))
+          composite(rows, fake) == 100.0 and approx(rows[0]["composite"], 0.7)
+          and approx(rows[1]["composite"], 0.5))
     fake.quality_only = True
     composite(rows, fake)
     check("quality-only composite is accuracy alone", rows[0]["composite"] == 0.5)
+    fake.quality_only = False
+    lone = [rows[0], rows[2]]
+    composite(lone, fake)
+    mark_pareto(lone)
+    check("single eligible model: composite and pareto n/a",
+          lone[0]["composite"] is None and lone[0]["pareto"] is None
+          and "two eligible" in lone[0]["composite_note"])
+    records, info = grade_llm(task, json.dumps(good)[:-9])
+    check("LLM truncated JSON unparseable", info["unparseable"]
+          and all(not r["correct"] for r in records))
+    records, _ = grade_llm(task, json.dumps({**good, "route": "Ferry"}))
+    check("LLM near-miss label stays invalid",
+          records[0]["failure"] == "invalid_label")
     check("md_table escapes pipes and newlines",
           "a\\|b c" in md_table(["x"], [["a|b\nc"]]))
     endpoint = "https://user:dummy-password@example.test:11434"
@@ -1865,6 +1921,9 @@ def main(argv: list[str]) -> int:
 
     print("\n" + console_table(SUMMARY_HEADERS, summary_rows(results, args),
                                ["<", "<"] + [">"] * 9 + ["^"]))
+    for r in results:
+        if r.get("composite_note"):
+            print(f"score n/a for {r['model']}: {r['composite_note']}")
     print(f"\nwrote {md_path}\n      {json_path}\n      {csv_path}", file=sys.stderr)
     if warnings:
         print("\nwarnings:", file=sys.stderr)
