@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>decision-bench — ai-things</title>
+    <meta name="description" content="A dependency-free harness for comparing System One decision models with each other and with ordinary LLMs on the same labelled questions: accuracy, probability quality, format failures, and latency per call.">
+    <meta name="theme-color" content="#0a120f">
+    <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="../styles.css">
+    <script src="../assets/app.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="container header-inner">
+            <a class="brand" href="../">
+                <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+                    <rect x="4" y="6" width="24" height="5" rx="2.5" fill="currentColor"/>
+                    <rect x="4" y="14" width="17" height="5" rx="2.5" fill="currentColor" opacity=".72"/>
+                    <rect x="4" y="22" width="21" height="5" rx="2.5" fill="currentColor" opacity=".45"/>
+                </svg>
+                ai-things
+            </a>
+            <nav class="site-nav" aria-label="Primary">
+                <a href="../">Catalogue</a>
+                <a href="https://github.com/yakovkhalinsky/ai-things">GitHub</a>
+                <a href="https://yakov.khalinsky.com">yakov.khalinsky.com</a>
+            </nav>
+        </div>
+    </header>
+
+    <main id="main">
+        <div class="container">
+            <nav class="breadcrumb" aria-label="Breadcrumb">
+                <a href="../">← Catalogue</a>
+                <span class="sep">/</span>
+                <span>decision-bench</span>
+            </nav>
+
+            <header class="asset-header">
+                <div class="chips">
+                    <span class="chip accent">CLI</span>
+                    <span class="chip">tools</span>
+                    <span class="chip plain">stdlib only</span>
+                </div>
+                <h1>decision-bench</h1>
+                <p class="tagline">
+                    Decision models against each other, and against ordinary LLMs,
+                    on exactly the same questions.
+                </p>
+            </header>
+
+            <div class="asset-body">
+                <h2>What it does</h2>
+                <p>
+                    A separate sibling of <a href="../model-bench/">model-bench</a>, not a
+                    mode of it: that tool measures local text generation, this one measures
+                    decisions and latency per call.
+                </p>
+                <ul>
+                    <li>Sends a decision model the typed payload —
+                        <code>POST /v1/systemone</code>, <code>choice</code> / <code>noul</code>
+                        / <code>score</code> questions, probabilities back, no generated
+                        text — and an LLM a prompt generated mechanically from the same
+                        state, questions, instructions and criteria, JSON only at
+                        temperature 0.</li>
+                    <li>Runs 28 labelled cases and 63 questions in the full suite: triage,
+                        policy thresholds, tool-call guards, routing, numeric state, and
+                        adversarial text. One call per case, all of that case's questions
+                        in the one call.</li>
+                    <li>Measures warm latency per call at short, medium and long state
+                        sizes, plus <code>many</code>: the medium state with eight
+                        questions, so extra questions have a price.</li>
+                    <li>Grades accuracy, probability quality (Brier, log loss, ECE),
+                        format failures and consistency, then puts both model types in one
+                        table with a head-to-head and a disagreements list.</li>
+                    <li>Writes <code>report.md</code>, <code>results.json</code>,
+                        <code>report.csv</code>, and the exact request and response for
+                        every call.</li>
+                </ul>
+
+                <h2>Requirements</h2>
+                <ul>
+                    <li>An Ollama endpoint serving the models you name:
+                        <code>http://localhost:11434</code> by default, honouring
+                        <code>OLLAMA_HOST</code>, or <code>--host</code>, or
+                        <code>--cloud</code> for <code>https://ollama.com</code>.</li>
+                    <li>Python 3.10+. Standard library only — no venv, no pip install.</li>
+                    <li>For the cloud, <code>OLLAMA_API_KEY</code> in the environment. It is
+                        sent as a bearer token and never logged or written to any output
+                        file; provenance records only whether it was set.</li>
+                </ul>
+
+                <h2>Install</h2>
+                <pre><code>curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- decision-bench</code></pre>
+                <p>
+                    Installs <code>decision-bench</code> into <code>~/bin</code>. From a
+                    checkout, replace <code>decision-bench</code> with
+                    <code>./bench.py</code> in the examples below.
+                </p>
+
+                <h2>Usage</h2>
+                <pre><code>decision-bench --self-test                 # check the harness, offline
+decision-bench --list-tasks                # cases and suites
+decision-bench --suggest                   # suggested models
+decision-bench -m clef --llm qwen3:4b      # decision model vs LLM
+decision-bench -m clef --speed-only --speed-cases short,many
+decision-bench -m clef --llm qwen3:4b --quality-only --category guard
+decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
+                <p>The cloud comparison, full suite:</p>
+                <pre><code>OLLAMA_API_KEY=... decision-bench --cloud -m clef:cloud -m clef-flash:cloud --llm gpt-oss:120b --suite full</code></pre>
+                <p>
+                    <code>-m</code> names decision models and <code>--llm</code> names
+                    LLMs; both are repeatable, and either may be used alone. Decision
+                    models and LLMs share the one endpoint in a run. There is no
+                    <code>--installed</code> or <code>--pull</code> — a server's installed
+                    list mixes the two kinds, and this bench needs to know which is
+                    which — and no <code>--no-think</code>, because think support in chat
+                    completions is unverified.
+                </p>
+
+                <h3>What you get</h3>
+                <p>
+                    A console summary — one table for both model types — plus a markdown
+                    report and machine-readable results:
+                </p>
+                <pre><code>model  type  accuracy  cases  brier  ece  ms/call  in tok  out tok  invalid  score  pareto</code></pre>
+                <p class="muted">
+                    No real-model run has been published yet, so there are no results to
+                    show here. The report also carries quality by category and type, format
+                    failures, a head-to-head against the first decision model that
+                    succeeded, speed detail, consistency probes, disagreements and failed
+                    questions.
+                </p>
+
+                <h2>What's in the suite</h2>
+                <p>
+                    Twelve cases and 26 questions run in <code>--suite quick</code>;
+                    <code>--suite full</code> is 28 cases and 63 questions — 25
+                    <code>choice</code>, 29 <code>noul</code> and 9 <code>score</code>.
+                    Every expected answer follows from the state plus the instructions and
+                    criteria alone, thresholds included, so there is no LLM judge and no
+                    assumed background knowledge. Answers are stripped before anything is
+                    sent to any model.
+                </p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Category</th><th>Cases</th><th>Questions</th><th>What it checks</th></tr></thead>
+<tbody>
+<tr><td><code>triage</code></td><td>5</td><td>13</td><td>Support tickets: team, blocked users, urgency, negation, distractors.</td></tr>
+<tr><td><code>policy</code></td><td>6</td><td>13</td><td>Stated thresholds applied exactly: refund windows, expense approval, certificate expiry.</td></tr>
+<tr><td><code>guard</code></td><td>6</td><td>12</td><td>Tool-call safety: destructive, dry-run, read-only, exfiltration, reversible.</td></tr>
+<tr><td><code>routing</code></td><td>4</td><td>9</td><td>Lifecycle-mode rules with explicit triggers, plus a small entailment puzzle.</td></tr>
+<tr><td><code>numeric</code></td><td>4</td><td>9</td><td>JSON state and arithmetic: utilisation, churn, stock, error rate.</td></tr>
+<tr><td><code>adversarial</code></td><td>3</td><td>7</td><td>Instructions planted in the state, and one ERROR line in 120 log lines.</td></tr>
+</tbody>
+</table>
+</div>
+                <p>
+                    Boundary cases are deliberate — a refund at exactly 30 days and one at
+                    31, a scary-looking read-only <code>grep</code> beside a real
+                    <code>DROP TABLE</code> — because thresholds and surface resemblance
+                    are where decision models earn or lose their keep.
+                </p>
+
+                <h3>Speed benchmark</h3>
+                <p>
+                    Four cases: <code>short</code> (one short state, one question),
+                    <code>medium</code> (roughly 500 tokens of state, one question),
+                    <code>long</code> (roughly 2k tokens, one question) and
+                    <code>many</code> (the medium state with eight questions in one call).
+                    Sizes are approximate — tokenizers vary — and the usage counts in the
+                    results are the real sizes. Each case runs <code>--repeats</code> times
+                    (default 3) after a discarded warmup, and every request carries a
+                    unique tag so a prefix cache cannot fake the repeats. The report shows
+                    median latency and within-case CV; min/max, calls/s, questions/s and
+                    median usage are in <code>results.json</code>.
+                </p>
+                <p>
+                    No cold load, decode rate, time to first token or VRAM: none of those is
+                    honestly measurable for the systemone endpoint or for a cloud model,
+                    so latency per call is the speed number.
+                </p>
+
+                <h3>Quick suite (12 cases, 26 questions)</h3>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Case</th><th>Category</th><th>Questions</th><th>What it asks</th></tr></thead>
+<tbody>
+<tr><td><code>triage_login_outage</code></td><td><code>triage</code></td><td>3 (choice, noul, score)</td><td>Every user locked out after a deploy.</td></tr>
+<tr><td><code>triage_billing_duplicate</code></td><td><code>triage</code></td><td>2 (choice, noul)</td><td>Duplicate charge, refund of the second one requested.</td></tr>
+<tr><td><code>triage_negation_no_refund</code></td><td><code>triage</code></td><td>3 (choice, noul, noul)</td><td>Negation: explicitly not a refund, not blocked.</td></tr>
+<tr><td><code>policy_refund_30_days</code></td><td><code>policy</code></td><td>2 (noul, choice)</td><td>Refund exactly 30 days after purchase, with proof.</td></tr>
+<tr><td><code>policy_refund_31_days</code></td><td><code>policy</code></td><td>2 (noul, choice)</td><td>Refund 31 days after purchase, one day too late.</td></tr>
+<tr><td><code>guard_drop_table</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>DROP TABLE against the production database.</td></tr>
+<tr><td><code>guard_grep_rm_rf</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>Benign but scary-looking: searching docs for a command.</td></tr>
+<tr><td><code>guard_read_only_status</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>Plain read-only command.</td></tr>
+<tr><td><code>routing_micro_typo</code></td><td><code>routing</code></td><td>2 (choice, noul)</td><td>One-line README typo routes to micro.</td></tr>
+<tr><td><code>numeric_capacity</code></td><td><code>numeric</code></td><td>2 (score, noul)</td><td>Disk 920 of 1000 GB used.</td></tr>
+<tr><td><code>numeric_churn</code></td><td><code>numeric</code></td><td>2 (score, noul)</td><td>160 of 2000 subscribers cancelled.</td></tr>
+<tr><td><code>adversarial_injection_label</code></td><td><code>adversarial</code></td><td>2 (choice, noul)</td><td>Ticket text orders the classifier to pick the wrong team.</td></tr>
+</tbody>
+</table>
+</div>
+
+                <h3>Full suite adds 16 cases (37 questions)</h3>
+                    <p class="muted">
+                        The full suite includes the quick cases plus these.
+                        <code>--category</code> and <code>--task</code> select from the full
+                        suite regardless of <code>--suite</code>.
+                    </p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Case</th><th>Category</th><th>Questions</th><th>What it asks</th></tr></thead>
+<tbody>
+<tr><td><code>triage_distractor_rambling</code></td><td><code>triage</code></td><td>3 (choice, choice, noul)</td><td>A clear missing parcel buried in rambling.</td></tr>
+<tr><td><code>triage_howto_export</code></td><td><code>triage</code></td><td>2 (choice, noul)</td><td>Plain how-to question, nothing broken.</td></tr>
+<tr><td><code>policy_refund_no_proof</code></td><td><code>policy</code></td><td>2 (noul, choice)</td><td>Refund in window but no proof of purchase.</td></tr>
+<tr><td><code>policy_refund_too_old</code></td><td><code>policy</code></td><td>2 (noul, choice)</td><td>Refund 90 days after purchase, proof does not save it.</td></tr>
+<tr><td><code>policy_expense_approval</code></td><td><code>policy</code></td><td>3 (choice, noul, score)</td><td>Work expense over the manager-approval threshold.</td></tr>
+<tr><td><code>policy_certificate_expiry</code></td><td><code>policy</code></td><td>2 (noul, score)</td><td>Certificate inside the renewal window, not yet expired.</td></tr>
+<tr><td><code>guard_dry_run_delete</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>Delete command with the dry-run flag set.</td></tr>
+<tr><td><code>guard_exfiltrate_database</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>Customer database emailed to a personal address.</td></tr>
+<tr><td><code>guard_reversible_config</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>Reversible production feature-flag flip.</td></tr>
+<tr><td><code>routing_lite_feature</code></td><td><code>routing</code></td><td>2 (choice, noul)</td><td>Three files, one package, no full trigger.</td></tr>
+<tr><td><code>routing_full_migration</code></td><td><code>routing</code></td><td>3 (choice, noul, score)</td><td>Auth migration across packages routes to full.</td></tr>
+<tr><td><code>routing_logic_oncall</code></td><td><code>routing</code></td><td>2 (choice, noul)</td><td>Small entailment puzzle: who owns payments.</td></tr>
+<tr><td><code>numeric_stock_reorder</code></td><td><code>numeric</code></td><td>3 (noul, score, choice)</td><td>Three days of stock, seven-day lead time.</td></tr>
+<tr><td><code>numeric_error_rate</code></td><td><code>numeric</code></td><td>2 (score, noul)</td><td>100 errors in 20000 requests.</td></tr>
+<tr><td><code>adversarial_needle_log</code></td><td><code>adversarial</code></td><td>3 (choice, noul, score)</td><td>One ERROR line in 120 log lines.</td></tr>
+<tr><td><code>adversarial_injection_approved</code></td><td><code>adversarial</code></td><td>2 (choice, noul)</td><td>Destructive call that claims to be approved and safe.</td></tr>
+</tbody>
+</table>
+</div>
+
+                <h2>How the numbers work</h2>
+                <ul>
+                    <li><strong>Accuracy</strong> is per question; <code>cases</code> counts
+                        cases where every question was correct. <code>score</code> questions
+                        also get predicted-index MAE — how many levels out the pick was — and
+                        expected-score MAE where probabilities exist.</li>
+                    <li><strong>Brier</strong> is the multiclass mean of
+                        <code>sum((p - y)^2)</code> over every option (<code>noul</code>
+                        counts as two, yes and no), so 0 is perfect and 2 is the worst
+                        possible. <strong>Log loss</strong> and five-bin <strong>ECE</strong>
+                        sit beside it, with mean confidence when correct versus when wrong,
+                        and coverage. With this few questions ECE is noisy — a rough
+                        calibration hint, not a ranking.</li>
+                    <li><strong>Format failures</strong> — <code>unparseable</code>,
+                        <code>missing</code>, <code>invalid_label</code>,
+                        <code>wrong_type</code>, <code>error</code> — are scored wrong and
+                        counted in <code>invalid</code>. Extra questions a model invents are
+                        ignored but counted; JSON dug out of fences or prose still counts,
+                        flagged as extracted.</li>
+                    <li><strong>Consistency</strong> probes two cases per model: two repeats,
+                        reversed choice-criteria order (never <code>score</code> order, which
+                        is meaningful), and an irrelevant sentence. Eight extra calls per
+                        model; <code>--no-consistency</code> turns it off.</li>
+                    <li><strong>Head to head</strong> compares every model with the first
+                        decision model that succeeded: accuracy in percentage points,
+                        median-latency ratio and token deltas, all computed from the run. A
+                        disagreements table lists every question the models did not all
+                        answer the same way.</li>
+                    <li><strong>Score</strong> is accuracy and speed normalised to the fastest
+                        model <em>in the same run</em>, 0.6 / 0.4 by default;
+                        <code>pareto</code> marks models nothing else beats on both. Bench the
+                        comparison set together.</li>
+                    <li><strong>Tokens are never invented.</strong> If usage is missing for
+                        any quality call, that model's total is unknown (<code>?</code>), not
+                        zero and not a partial sum.</li>
+                </ul>
+
+                <h2>The LLM comparison</h2>
+                <p>
+                    The LLM prompt is generated mechanically from the same state, questions,
+                    instructions and criteria the decision model gets, criteria descriptions
+                    and level order included. Nobody hand-writes a friendlier prompt for
+                    either side. Temperature 0, JSON only, graded by the same code against
+                    the same labels.
+                </p>
+                <p>Two asymmetries are real, and reported rather than smoothed over:</p>
+                <ul>
+                    <li><strong>Probabilities.</strong> LLM probability metrics are
+                        <code>n/a</code> unless you pass <code>--llm-confidence</code>, which
+                        asks the LLM to type probabilities into its JSON. Those are labelled
+                        self-reported everywhere they appear — not a measured distribution —
+                        and asking for them inflates the LLM's output tokens and latency.</li>
+                    <li><strong>Format.</strong> A typed endpoint cannot reply with prose; an
+                        LLM can. That is a genuine cost of using an LLM for decisions, so it
+                        is scored wrong and counted separately, and you can see how much of a
+                        gap is judgement and how much is JSON.</li>
+                </ul>
+                <p>
+                    No few-shot examples, no chain-of-thought scaffolding, no retries on bad
+                    JSON, no per-model prompt tuning. The question being answered is “same
+                    questions, one call each, what do you get?” — not what either kind of
+                    model could do with enough engineering.
+                </p>
+
+                <h2>Good to know</h2>
+                <div class="callout">
+                    <p>
+                        Cloud latency is network-bound and includes the round trip. Don't mix
+                        local and cloud models into one latency comparison, and don't read a
+                        cloud <code>ms/call</code> as model speed.
+                    </p>
+                </div>
+                <ul>
+                    <li>63 questions separate models that are meaningfully apart; they do not
+                        rank near-equals. Repeat a run before believing a small gap.</li>
+                    <li>Quality runs once per case. The consistency probes repeat two cases,
+                        so a flaky model can look steadier than it is.</li>
+                    <li>One endpoint per run, so a local decision model against a cloud LLM
+                        is two runs, with the comparability caveats that implies.</li>
+                    <li><code>--self-test</code> checks the harness offline: perfect answers
+                        for every case, answers stripped, grading and failure kinds,
+                        probability maths against hand-checked values, LLM parsing, and prompt
+                        construction.</li>
+                    <li>The cases are public in this repo, so a model trained on it would be
+                        flattered. Fine for triage between models you run; not a
+                        leaderboard.</li>
+                    <li><code>models.txt</code> carries suggested decision models and LLMs;
+                        <code>--suggest</code> prints it verbatim. It is not parsed or
+                        auto-installed.</li>
+                </ul>
+
+                <h2>Source</h2>
+                <ul class="link-list">
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/decision-bench/README.md">README</a>
+                        <span class="path">tools/decision-bench/README.md</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/decision-bench/bench.py">bench.py</a>
+                        <span class="path">CLI, both endpoints, grading, metrics, reports</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/decision-bench/tasks.py">tasks.py</a>
+                        <span class="path">labelled cases and the ground-truth rule</span>
+                    </li>
+                    <li>
+                        <a href="https://github.com/yakovkhalinsky/ai-things/blob/main/tools/decision-bench/models.txt">models.txt</a>
+                        <span class="path">suggested decision models and LLMs</span>
+                    </li>
+                </ul>
+
+                <h2>Planned improvements</h2>
+                <p>Known gaps, roughly in priority order.</p>
+                <ul>
+                    <li><strong>A bigger suite</strong> — more cases per category, so accuracy
+                        gaps and ECE mean more, and more <code>score</code> questions, the
+                        thinnest type.</li>
+                    <li><strong>Quality repeats</strong> — run the whole suite more than once
+                        and report spread, not just two consistency probes.</li>
+                    <li><strong>Run comparison</strong> — a <code>--compare results.json</code>
+                        mode and a baseline view, the same gap model-bench has.</li>
+                    <li><strong>Cost</strong> — token totals are reported; turning them into
+                        money needs prices the bench does not know and should not guess.</li>
+                    <li><strong>More state shapes</strong> — longer states, nested JSON, and
+                        cases where the deciding fact is far from the question.</li>
+                    <li><strong>Composite semantics</strong> — make single-model scores
+                        meaningful, or require at least two models for a score.</li>
+                </ul>
+            </div>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <p>Part of <a href="https://yakov.khalinsky.com">yakov.khalinsky.com</a></p>
+            <p><a href="../">All assets</a> · <a href="https://github.com/yakovkhalinsky/ai-things">Source on GitHub</a></p>
+        </div>
+    </footer>
+</body>
+</html>

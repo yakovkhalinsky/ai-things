@@ -14,6 +14,7 @@ Nothing is installed unless you select it. Pass selections after `sh -s --`:
 # one tool
 curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- ol
 curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- model-bench
+curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- decision-bench
 
 # one skill
 curl -fsSL https://raw.githubusercontent.com/yakovkhalinsky/ai-things/main/install.sh | sh -s -- code-smells
@@ -33,10 +34,11 @@ update, and restart Claude Code after installing skills.
 | --- | --- |
 | `ol` | `~/bin/ol` |
 | `model-bench` | `~/bin/model-bench` |
+| `decision-bench` | `~/bin/decision-bench` |
 | `code-smells` | skill + `/code-smells` command |
 | `comfyui-prompt` | skill + `/comfyui-prompt`, `/comfyui-serve-output` |
 | `llm-lab` | skill + Modelfile recipes + scripts |
-| `tools` | `ol` + `model-bench` |
+| `tools` | `ol` + `model-bench` + `decision-bench` |
 | `skills` | `code-smells` + `comfyui-prompt` + `llm-lab` |
 | `all` | everything above |
 
@@ -47,7 +49,7 @@ Options are environment variables:
 | `AI_THINGS_INSTALL` | Selections without arguments, e.g. `ol,model-bench` |
 | `AI_THINGS_REF` | Branch, tag, or commit to install (default `main`) |
 | `AI_THINGS_HOME` | Checkout location (default `~/.local/share/ai-things`) |
-| `AI_THINGS_BIN` | Where `ol` and `model-bench` go (default `~/bin`) |
+| `AI_THINGS_BIN` | Where the tools go (default `~/bin`) |
 | `AI_THINGS_SOURCE` | Install from a local checkout instead of downloading |
 
 ```bash
@@ -75,10 +77,15 @@ ai-things/
 │   │   ├── test-completion.sh
 │   │   ├── install.sh
 │   │   └── README.md
-│   └── model-bench/          # local model speed vs quality harness
+│   ├── model-bench/          # local model speed vs quality harness
+│   │   ├── bench.py
+│   │   ├── tasks.py
+│   │   ├── browser_smoke.mjs # optional Playwright runtime checks
+│   │   ├── models.txt
+│   │   └── README.md
+│   └── decision-bench/       # decision models vs LLMs, same questions
 │       ├── bench.py
-│       ├── tasks.py
-│       ├── browser_smoke.mjs # optional Playwright runtime checks
+│       ├── tasks.py          # labelled cases: choice / noul / score
 │       ├── models.txt
 │       └── README.md
 ├── code-quality/
@@ -108,6 +115,7 @@ support, run `./scripts/install.sh` and restart Claude Code.
 |----------|-------|-------------|
 | tools | [`ol`](tools/ol/) | Ollama agent launcher that syncs itself from the remote repo, with bash/zsh tab completion |
 | tools | [`model-bench`](tools/model-bench/) | Speed vs quality harness for trialling local Ollama models, with an optional headless-browser check |
+| tools | [`decision-bench`](tools/decision-bench/) | System One decision models against each other and against ordinary LLMs on the same labelled questions: accuracy, probability quality, format failures and latency per call |
 | tools | [`llm-lab`](tools/llm-lab/) | Runbook for choosing, installing and abliterating local models that fit your hardware, with Modelfile recipes and a Claude Code compatibility check |
 | code-quality | [`code-smells`](code-quality/code-smells/) | Catalogue of Martin Fowler's 24 code smells, with symptoms and treatments |
 | image-generation | [`comfyui-prompt`](image-generation/comfyui-prompt/) | Build and run ComfyUI image-generation prompts from natural language |

@@ -9,26 +9,28 @@
 # Selections:
 #   ol              ollama agent launcher        -> ~/bin/ol
 #   model-bench     local model speed/quality    -> ~/bin/model-bench
+#   decision-bench  decision models vs LLMs      -> ~/bin/decision-bench
 #   code-smells     Claude Code skill + command
 #   comfyui-prompt  Claude Code skill + commands
 #   llm-lab         local model runbook + recipes
-#   tools           ol and model-bench
+#   tools           ol, model-bench and decision-bench
 #   skills          code-smells, comfyui-prompt and llm-lab
 #   all             everything above
 #
 # Examples:
 #   ... | sh -s -- ol
 #   ... | sh -s -- model-bench
+#   ... | sh -s -- decision-bench
 #   ... | sh -s -- ol model-bench
 #   ... | sh -s -- code-smells
 #   ... | sh -s -- all
 #
-# Or set AI_THINGS_INSTALL="ol,model-bench" instead of arguments.
+# Or set AI_THINGS_INSTALL="ol,decision-bench" instead of arguments.
 #
 # Other options:
 #   AI_THINGS_REF=main              git ref / branch / commit to install
 #   AI_THINGS_HOME=...              checkout location (default ~/.local/share/ai-things)
-#   AI_THINGS_BIN=~/bin             where ol and model-bench go
+#   AI_THINGS_BIN=~/bin             where the tools go
 #   AI_THINGS_SOURCE=/path/to/repo  install from a local checkout (no download)
 
 set -eu
@@ -51,10 +53,11 @@ Nothing is installed unless you pick it:
 
   ol              ollama agent launcher        -> ~/bin/ol
   model-bench     local model speed/quality    -> ~/bin/model-bench
+  decision-bench  decision models vs LLMs      -> ~/bin/decision-bench
   code-smells     Claude Code skill + command
   comfyui-prompt  Claude Code skill + commands
   llm-lab         local model runbook + recipes
-  tools           ol and model-bench
+  tools           ol, model-bench and decision-bench
   skills          code-smells, comfyui-prompt and llm-lab
   all             everything above
 
@@ -65,15 +68,16 @@ Usage:
 Examples:
   ... | sh -s -- ol
   ... | sh -s -- model-bench
+  ... | sh -s -- decision-bench
   ... | sh -s -- ol model-bench
   ... | sh -s -- code-smells
   ... | sh -s -- all
 
 Environment:
-  AI_THINGS_INSTALL="ol,model-bench"   selections without arguments
+  AI_THINGS_INSTALL="ol,decision-bench"  selections without arguments
   AI_THINGS_REF=main                   branch, tag, or commit
   AI_THINGS_HOME=...                   checkout location
-  AI_THINGS_BIN=~/bin                  where ol and model-bench go
+  AI_THINGS_BIN=~/bin                  where the tools go
   AI_THINGS_SOURCE=/path/to/repo       install from a local checkout
 EOF
 }
@@ -88,12 +92,13 @@ add_selection() {
 
 select_item() {
     case "$1" in
-        ol|model-bench|code-smells|comfyui-prompt|llm-lab)
+        ol|model-bench|decision-bench|code-smells|comfyui-prompt|llm-lab)
             add_selection "$1"
             ;;
         tools)
             add_selection ol
             add_selection model-bench
+            add_selection decision-bench
             ;;
         skills)
             add_selection code-smells
@@ -103,6 +108,7 @@ select_item() {
         all)
             add_selection ol
             add_selection model-bench
+            add_selection decision-bench
             add_selection code-smells
             add_selection comfyui-prompt
             add_selection llm-lab
@@ -178,7 +184,8 @@ rm -rf "${STAGE}"
 mkdir -p "${STAGE}"
 cp -R "${SRC}/." "${STAGE}/"
 rm -rf "${STAGE}/.git" "${STAGE}/.claude" \
-       "${STAGE}/tools/model-bench/results" "${STAGE}/tools/model-bench/node_modules"
+       "${STAGE}/tools/model-bench/results" "${STAGE}/tools/model-bench/node_modules" \
+       "${STAGE}/tools/decision-bench/results"
 find "${STAGE}" -type d -name __pycache__ -prune -exec rm -rf {} \; 2>/dev/null || true
 rm -rf "${HOME_DIR}"
 mkdir -p "$(dirname "${HOME_DIR}")"
@@ -187,17 +194,21 @@ say "Checkout: ${HOME_DIR}"
 
 # --- tools -----------------------------------------------------------------
 
-install_model_bench() {
-    target="${BIN_DIR}/model-bench"
+# Both benches are a bench.py under tools/<name>/, so one wrapper installer
+# serves them. The marker comment is how a re-run tells its own wrapper from
+# something the user put there, which gets backed up instead of overwritten.
+install_bench() {
+    bench_name="$1"
+    target="${BIN_DIR}/${bench_name}"
     tmp="${target}.new.$$"
     cat >"${tmp}" <<EOF
 #!/bin/sh
-# ai-things model-bench wrapper
-exec python3 "${HOME_DIR}/tools/model-bench/bench.py" "\$@"
+# ai-things ${bench_name} wrapper
+exec python3 "${HOME_DIR}/tools/${bench_name}/bench.py" "\$@"
 EOF
     chmod +x "${tmp}"
     if [ -e "${target}" ] || [ -L "${target}" ]; then
-        if ! grep -qF 'ai-things model-bench wrapper' "${target}" 2>/dev/null; then
+        if ! grep -qF "ai-things ${bench_name} wrapper" "${target}" 2>/dev/null; then
             mv "${target}" "${target}.bak.$(date +%s)"
             say "Backed up existing ${target}"
         fi
@@ -208,7 +219,8 @@ EOF
 
 OL_OK=0
 MB_OK=0
-if wants ol || wants model-bench; then
+DB_OK=0
+if wants ol || wants model-bench || wants decision-bench; then
     mkdir -p "${BIN_DIR}"
 
     if wants ol; then
@@ -225,13 +237,25 @@ if wants ol || wants model-bench; then
 
     if wants model-bench; then
         if command -v python3 >/dev/null 2>&1; then
-            if install_model_bench; then
+            if install_bench model-bench; then
                 MB_OK=1
             else
                 warn "model-bench install failed; continuing"
             fi
         else
             warn "python3 not found; skipping model-bench"
+        fi
+    fi
+
+    if wants decision-bench; then
+        if command -v python3 >/dev/null 2>&1; then
+            if install_bench decision-bench; then
+                DB_OK=1
+            else
+                warn "decision-bench install failed; continuing"
+            fi
+        else
+            warn "python3 not found; skipping decision-bench"
         fi
     fi
 fi
@@ -270,7 +294,7 @@ ensure_path() {
     PATH_RC="${rc}"
 }
 PATH_RC=""
-if [ "${OL_OK}" = "1" ] || [ "${MB_OK}" = "1" ]; then
+if [ "${OL_OK}" = "1" ] || [ "${MB_OK}" = "1" ] || [ "${DB_OK}" = "1" ]; then
     ensure_path
 fi
 
@@ -339,6 +363,9 @@ if [ "${OL_OK}" = "1" ]; then
 fi
 if [ "${MB_OK}" = "1" ]; then
     say "  model-bench: ${BIN_DIR}/model-bench"
+fi
+if [ "${DB_OK}" = "1" ]; then
+    say "  decision-bench: ${BIN_DIR}/decision-bench"
 fi
 if wants code-smells; then
     say "  skill:       code-smells, /code-smells"

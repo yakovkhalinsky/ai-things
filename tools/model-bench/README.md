@@ -7,6 +7,9 @@ Everything is measured against the same prompts, the same context size and the
 same deterministic graders, so the results are comparable within a run (and
 roughly comparable across runs on the same GPU).
 
+For System One decision models, and LLMs asked the same decision questions,
+see the sibling [`decision-bench`](../decision-bench/).
+
 ```
 speed  ->  cold load time, time-to-first-token, prefill tok/s, decode tok/s
 quality ->  15 deterministic tasks: JSON, instruction following, code (unit

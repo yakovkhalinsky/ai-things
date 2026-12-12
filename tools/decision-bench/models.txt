@@ -1,0 +1,32 @@
+# Suggested models for decision-bench. --suggest prints this file verbatim;
+# nothing here is parsed, pulled or installed. Pick names and pass them
+# yourself: decision models to -m, LLMs to --llm. Which flag a name goes to
+# matters, because they are called on different endpoints.
+#
+# Decision models and LLMs share the one endpoint in a run (--host / --cloud /
+# OLLAMA_HOST), so pick names that exist on the same server. Cloud latency is
+# network-bound: don't mix local and cloud models into one latency comparison.
+# Names below were the ones on Ollama Cloud in Nov 2026; tags move, so check
+# the server if one 404s.
+
+# Decision models -> -m   (POST /v1/systemone; probabilities back, no text)
+clef:cloud
+clef-flash:cloud
+clef:27b
+clef
+clef-flash
+
+# LLMs -> --llm   (POST /v1/chat/completions, temperature 0, JSON only)
+# The cloud three are the comparison set this bench was built for; the rest
+# are small local models from model-bench's shortlist.
+gpt-oss:120b
+gpt-oss:20b
+gemma4:31b
+qwen3:4b
+qwen3:8b
+llama3.2:3b
+
+# Examples
+#   decision-bench -m clef --llm qwen3:4b
+#   OLLAMA_API_KEY=... decision-bench --cloud -m clef:cloud -m clef-flash:cloud --llm gpt-oss:120b --suite full
+#   decision-bench -m clef --llm qwen3:4b --llm-confidence   # self-reported LLM probabilities; inflates LLM output and latency
