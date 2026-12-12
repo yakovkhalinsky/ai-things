@@ -187,7 +187,7 @@ for tool in ("model-bench","decision-bench"):
 
 r=run("model-bench",["-m","good","--suite","full","--repeats","1","--out",str(OUT/"m-full")],env)
 g=results("m-full")["results"][0]
-check("model full mock metrics, single model n/a",r.returncode==0 and g["quality"]["score"]==15/16
+check("model full mock metrics, single model n/a",r.returncode==0 and g["quality"]["score"]==30/31
       and g["speed"]["decode_tps"]==50.0 and g["composite"] is None and g["pareto"] is None,
       str((g["quality"]["score"],g["speed"]["decode_tps"],g["composite"])))
 check("model full password nowhere",no_pw("m-full",r))
@@ -200,11 +200,11 @@ for name in ("m-full","d-full"):
        str(sorted(d["run"])))
 check("suite versions in results, report and CSV",
       results("d-full")["run"]["suite_version"]==DT.SUITE_VERSION==2
-      and results("m-full")["run"]["suite_version"]==MT.SUITE_VERSION==1
+      and results("m-full")["run"]["suite_version"]==MT.SUITE_VERSION==2
       and "suite version 2" in (latest("d-full")/"report.md").read_text()
-      and "suite version 1" in (latest("m-full")/"report.md").read_text()
+      and "suite version 2" in (latest("m-full")/"report.md").read_text()
       and all(r["suite_version"]=="2" for r in csv_rows("d-full"))
-      and all(r["suite_version"]=="1" for r in csv_rows("m-full")))
+      and all(r["suite_version"]=="2" for r in csv_rows("m-full")))
 if all(checks): shutil.rmtree(OUT,ignore_errors=True)
 print(f"\n{sum(checks)}/{len(checks)} conformance checks passed")
 sys.exit(0 if all(checks) else 1)

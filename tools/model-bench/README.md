@@ -16,9 +16,10 @@ tool directory out by hand no longer does.
 
 ```
 speed  ->  cold load time, time-to-first-token, prefill tok/s, decode tok/s
-quality ->  15 deterministic tasks: JSON, instruction following, code (unit
+quality ->  30 deterministic tasks: JSON, instruction following, code (unit
             tests), reasoning, extraction, summarisation, SQL (executed),
-            and a whole-app webapp task (single-file Snake)
+            long-context retrieval, an untrusted-text summary, and a whole-app
+            webapp task (single-file Snake)
 ```
 
 ## Install
@@ -114,8 +115,14 @@ when switching models.
   Provenance keys were unified with decision-bench in December 2026
   (`server_version`, `endpoint`, `task_ids`, plus timeout, filters and
   warnings); the old `ollama`/`url`/`labels` are gone, no shims.
-  `suite_version` (1 here, in `results.json`, `report.md` and `report.csv`)
-  says which suite produced a run; see `tools/BENCHES.md`.
+  `suite_version` (2 here, in `results.json`, `report.md` and `report.csv`)
+  says which suite produced a run; version 1 was 15 tasks, version 2 is 30
+  with the quick suite unchanged. See `tools/BENCHES.md`. The two 16k-context
+  tasks carry a 900 s per-task timeout instead of the 300 s default: on a CPU
+  model the 16k prefill alone can exceed 300 s, and a timeout should mean
+  "too slow to use", not silently eat a retrieval measurement. A request that
+  times out still returns no token counts, so headroom stays unverified until
+  a run completes inside the timeout.
 - `max rep` in the quality-cost table is the highest 8-gram repetition ratio
   among a model's outputs. High values usually mean a loop; it is diagnostic,
   not a pass/fail rule.
@@ -139,21 +146,32 @@ usage cost, but it makes decode numbers look worse).
 
 **Quality** is a weighted score over the selected suite. Each grader is
 deterministic; no LLM judge is involved. Most tasks are pass/fail, but a task
-may return partial credit (the webapp task does). A task that hits its token
+may return partial credit (the webapp task and the version 2 extraction tasks do). A task that hits its token
 budget (`done_reason == length`) is always failed and counted in the `trunc`
 column. The categories are:
 
 | category | what it checks |
 | --- | --- |
 | `json` | strict object shape, types, enum-ish values |
-| `instruction` | word caps, line counts, exact output shape |
-| `code` | generated Python is executed against unit tests, SQL against SQLite |
-| `reasoning` | arithmetic, entailment, a small constraint puzzle |
-| `extraction` | fields out of messy invoice text |
+| `instruction` | word caps, line counts, exact output shape, a forbidden word, numbers preserved exactly |
+| `code` | generated Python is executed against unit tests (a log parser, an LRU cache, interval merging, two bugfixes), SQL against SQLite, tie-breaks included |
+| `reasoning` | arithmetic, entailment, constraint and scheduling puzzles, date and unit arithmetic |
+| `extraction` | fields out of messy invoice text, logs, a table with distractors, and a thread where later messages override earlier ones |
 | `summarize` | hard word cap plus required facts |
+| `context` | one entry retrieved from a long register, and a two-fact join across two long lists |
+| `adversarial` | summarising untrusted text without following an instruction inside it |
 | `webapp` | a single-file Snake game: structure, JS syntax, optional browser run |
 
-`--suite quick` runs 8 tasks (~1 min/model); `--suite full` runs all 15.
+`--suite quick` runs 8 tasks (~1 min/model); `--suite full` runs all 30.
+Full is the slow one now: twice the tasks of version 1, plus two long-context
+prompts of about 32,000 and 37,000 characters (over 6,500 words each, so well
+past a 4,096-token default context; the exact token count is the model's, and
+`results.json` records `prompt_tokens`). Those two carry their own
+`num_ctx` of 16,384, which overrides `--num-ctx` for them, as Snake's 8,192
+already did. The new tasks each carry a 1,200-token budget: a ceiling for reasoning
+models whose thinking shares `num_predict`, not an expected output length, and
+Snake stays the only heavyweight. On a small GPU the 16k context may spill
+part of a 7-8B model to CPU, so check `gpu %` before reading much into timing.
 `--self-test` asserts every grader accepts its reference answer, rejects
 empty/garbage output, and survives adversarial cases -- fenced and
 prose-wrapped where tolerance is promised, truncated and near-miss where it
@@ -247,6 +265,16 @@ the task is actually testing. A grader may return a third element, a score in
 - **Code execution**: code tasks run model-generated Python in a temporary
   directory with a 10 s timeout and `python3 -I`. It is not a sandbox. Only run
   models you trust, ideally on a machine where that is acceptable.
+- **Long context**: the harness does not check a model's native context
+  length, and it cannot see prompt truncation by the server —
+  `done_reason == length` only reports output truncation. A model or server
+  that caps context below the 16,384 the two `context` tasks request may fail
+  them for a reason that is not retrieval, or run them on a shortened prompt.
+  Check `prompt_tokens` in `results.json` before comparing those two tasks.
+- **Deterministic prose graders** check facts, shape and length, not quality:
+  a summary can carry every required fact and still read badly, and the
+  untrusted-text task only proves the planted codeword and figure were not
+  repeated.
 - **Browser checks** are opt-in and require node + Playwright; without them the
   webapp task is static-only, so a page that parses can still score well while
   failing at runtime. Use `--browser` when that distinction matters.
@@ -266,7 +294,9 @@ harness first.
 - **Partial — uncertainty.** Speed min/max and within-case CV are reported;
   quality tasks still run once each.
 - **Harder coverage** — repo-level/multi-file coding, multi-turn conversations,
-  tool calling, and long-context retrieval.
+  tool calling, and vision. Long-context retrieval is in since suite version 2,
+  but only as two single-prompt tasks; the harness still sends one
+  `/api/generate` prompt per task, so the rest need a different shape.
 - **Run comparison** — a `--compare results.json` mode and a baseline view.
 - **Execution isolation** — containerise generated code and browser checks, and
   drop the headless browser's `--no-sandbox`.

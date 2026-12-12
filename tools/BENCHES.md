@@ -47,7 +47,7 @@ by hand no longer works.
 | `--speed-only`, `--quality-only` | off | Mutually exclusive |
 | `--speed-cases` | `short,medium,long` | decision-bench adds `many` and defaults to all four |
 | `--repeats` | 3 | Positive |
-| `--timeout` | 300 s | Positive, finite; per model call |
+| `--timeout` | 300 s | Positive, finite; per model call. A task's `timeout_s` overrides it: the two 16k-context tasks use 900 s, because CPU prefill of a 16k prompt can exceed 300 s (900 s itself is not yet rerun-proven), and a timeout should mean "too slow to use", not silently eat a retrieval measurement |
 | `--no-warmup` | off | Otherwise one discarded warmup |
 | `--w-quality`, `--w-speed` | 0.6, 0.4 | Finite, non-negative, not both zero |
 | `--out`, `--label` | `results/` by `bench.py`, none | Output root and directory suffix |
@@ -133,7 +133,8 @@ or answers change in a way that makes scores not directly comparable with
 an earlier run; a documentation-only change does not. The versions are per
 tool, not shared: decision-bench is 2 (version 1 was 28 cases and 63
 questions, version 2 is 46 and 114 with the quick suite unchanged), and
-model-bench is 1, the suite as it stood when the field was added. Results
+model-bench is 2 (version 1 was 15 tasks, version 2 is 30 with the quick
+suite unchanged and the version 1 tasks hash-pinned in its self-test). Results
 written before the field existed have no version recorded, so nothing may
 assume one for them; the conformance suite checks the field in all three
 outputs for both tools. A future `--compare` must refuse or flag a
