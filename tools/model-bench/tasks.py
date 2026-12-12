@@ -19,6 +19,12 @@ about format.
 
 from __future__ import annotations
 
+# Recorded in results.json, report.md and report.csv, as in
+# decision-bench. Bump when tasks, prompts or graders change in a way
+# that makes scores not directly comparable (see tools/BENCHES.md).
+# Version 1 is the suite as it stood when the field was added.
+SUITE_VERSION = 1
+
 import json
 import re
 import shutil

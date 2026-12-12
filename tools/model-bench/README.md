@@ -114,6 +114,8 @@ when switching models.
   Provenance keys were unified with decision-bench in December 2026
   (`server_version`, `endpoint`, `task_ids`, plus timeout, filters and
   warnings); the old `ollama`/`url`/`labels` are gone, no shims.
+  `suite_version` (1 here, in `results.json`, `report.md` and `report.csv`)
+  says which suite produced a run; see `tools/BENCHES.md`.
 - `max rep` in the quality-cost table is the highest 8-gram repetition ratio
   among a model's outputs. High values usually mean a loop; it is diagnostic,
   not a pass/fail rule.

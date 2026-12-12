@@ -163,12 +163,12 @@ r=run("decision-bench",["-m","good","--llm","llm-good","--host",HOST,"--suite","
 d=results("d-full")
 for x in d["results"]:
  m=x["quality"]["metrics"]
- exp=(1.0,28,63,280,0) if x["type"]=="decision" else (1.0,28,63,560,140)
+ exp=(1.0,46,114,460,0) if x["type"]=="decision" else (1.0,46,114,920,230)
  got=(m["accuracy"],m["cases_correct"],m["questions"],m["input_tokens"],m["output_tokens"])
  check(f"decision full regression {x['type']}",r.returncode==0 and got==exp,str(got))
 check("decision two-model composite present",all(x["composite"] is not None and x["pareto"] is not None for x in d["results"]),str([(x["composite"],x["pareto"]) for x in d["results"]]))
 prob=d["results"][0]["quality"]["metrics"]["probability"]
-check("decision full probability hand values",prob["brier"]==0 and prob["log_loss"]==0 and prob["ece"]==0 and prob["coverage_n"]==63,str(prob))
+check("decision full probability hand values",prob["brier"]==0 and prob["log_loss"]==0 and prob["ece"]==0 and prob["coverage_n"]==114,str(prob))
 check("decision full password nowhere",no_pw("d-full",r))
 check("LLM prompt exact keys, types separate, label only",bool(PROMPTS) and all('Question key: "' in x and "exactly these keys, no others:" in x and "the label only, never its description" in x and not re.search(r"(?m)^- \w+ \((choice|noul|score)\):",x) for x in PROMPTS if "Question key:" in x) and any('Label: "' in x for x in PROMPTS))
 
@@ -191,13 +191,20 @@ check("model full mock metrics, single model n/a",r.returncode==0 and g["quality
       and g["speed"]["decode_tps"]==50.0 and g["composite"] is None and g["pareto"] is None,
       str((g["quality"]["score"],g["speed"]["decode_tps"],g["composite"])))
 check("model full password nowhere",no_pw("m-full",r))
-COMMON={"utc","host","python","platform","server_version","endpoint","ollama_env","argv","suite","categories","tasks","task_ids","speed_cases","repeats","timeout","weights","warnings"}
+COMMON={"utc","host","python","platform","server_version","endpoint","ollama_env","argv","suite","suite_version","categories","tasks","task_ids","speed_cases","repeats","timeout","weights","warnings"}
 for name in ("m-full","d-full"):
  d=results(name)
  check(f"{name} common results.json fields",COMMON <= set(d["run"]) and isinstance(d["results"],list)
        and not ({"ollama","url","labels","cases"} & set(d["run"])) and d["run"]["task_ids"]
        and all({"model","error","composite","pareto","composite_eligible","composite_note"} <= set(x) for x in d["results"]),
        str(sorted(d["run"])))
+check("suite versions in results, report and CSV",
+      results("d-full")["run"]["suite_version"]==DT.SUITE_VERSION==2
+      and results("m-full")["run"]["suite_version"]==MT.SUITE_VERSION==1
+      and "suite version 2" in (latest("d-full")/"report.md").read_text()
+      and "suite version 1" in (latest("m-full")/"report.md").read_text()
+      and all(r["suite_version"]=="2" for r in csv_rows("d-full"))
+      and all(r["suite_version"]=="1" for r in csv_rows("m-full")))
 if all(checks): shutil.rmtree(OUT,ignore_errors=True)
 print(f"\n{sum(checks)}/{len(checks)} conformance checks passed")
 sys.exit(0 if all(checks) else 1)

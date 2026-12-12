@@ -651,7 +651,8 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
         f"- run: {stamp}",
         f"- host: {host}",
         f"- ollama: {version}  ({redact_url(OLLAMA)})",
-        f"- tasks: {len(suite_tasks)} ({'full' if (args.category or args.task) else args.suite}"
+        f"- tasks: {len(suite_tasks)}, suite version {taskmod.SUITE_VERSION} "
+        f"({'full' if (args.category or args.task) else args.suite}"
         f"{' filtered' if (args.category or args.task) else ''}), "
         f"speed cases: {args.speed_cases}, repeats: {args.repeats}",
         f"- speed num_ctx: {args.num_ctx}, speed num_predict: {args.num_predict}, "
@@ -820,6 +821,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
             "ollama_env": common.ollama_env(),
             "argv": args.argv,
             "suite": args.suite,
+            "suite_version": taskmod.SUITE_VERSION,
             "categories": args.category,
             "tasks": args.task,
             "task_ids": [t["id"] for t in suite_tasks],
@@ -843,7 +845,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
         writer = csv.writer(fh)
         fields = ["model", "quality", "decode_tps", "prefill_tps", "ttft_ms",
                   "load_s", "vram_mib", "gpu_pct", "trunc", "composite", "pareto",
-                  "params", "quant", "suite", "num_ctx", "digest",
+                  "params", "quant", "suite", "suite_version", "num_ctx", "digest",
                   "composite_note", "error"]
         writer.writerow(fields)
         for r in _sorted(results):
@@ -865,7 +867,8 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
                 "" if r.get("composite") is None else f"{r['composite']:.3f}",
                 "" if r.get("pareto") is None else ("yes" if r["pareto"] else "no"),
                 meta.get("parameter_size") or "",
-                meta.get("quantization") or "", args.suite, args.num_ctx,
+                meta.get("quantization") or "", args.suite,
+                taskmod.SUITE_VERSION, args.num_ctx,
                 meta.get("digest") or "", r.get("composite_note") or "", "",
             ])
     return json_path, md_path, csv_path
@@ -1102,6 +1105,8 @@ def self_test() -> int:
     harness("speed-only needs speed, not quality",
             missing[0]["composite"] is None and missing[1]["composite"] == 1.0)
     fake.speed_only = False
+    harness("suite version is a positive integer",
+            isinstance(taskmod.SUITE_VERSION, int) and taskmod.SUITE_VERSION >= 1)
     harness("md_table escapes pipes and newlines",
             "a\\|b c" in md_table(["x"], [["a|b\nc"]]))
     endpoint = "https://user:dummy-password@example.test:11434"

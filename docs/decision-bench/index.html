@@ -69,10 +69,11 @@
                         text — and an LLM a prompt generated mechanically from the same
                         state, questions, instructions and criteria, JSON only at
                         temperature 0.</li>
-                    <li>Runs 28 labelled cases and 63 questions in the full suite: triage,
-                        policy thresholds, tool-call guards, routing, numeric state, and
-                        adversarial text. One call per case, all of that case's questions
-                        in the one call.</li>
+                    <li>Runs 46 labelled cases and 114 questions in the full suite
+                        (suite version 2): triage, policy thresholds, tool-call guards,
+                        routing, numeric state, and adversarial text, in shapes from
+                        threads and CSV tables to nested JSON, diffs and rosters. One
+                        call per case, all of that case's questions in the one call.</li>
                     <li>Measures warm latency per call at short, medium and long state
                         sizes, plus <code>many</code>: the medium state with eight
                         questions, so extra questions have a price.</li>
@@ -124,38 +125,49 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                     completions is unverified.
                 </p>
 
-                <h3>A real run</h3>
+                <h3>A real run (suite version 2)</h3>
                 <p>
-                    The LLM was more accurate. Clef was faster, used no output tokens,
-                    and got the adversarial cases right, but struggled with arithmetic.
-                    That trade-off is the useful result; there is no simple winner.
+                    The LLM was more accurate. Clef was faster per quality call, used
+                    no output tokens, and got every adversarial case right, but
+                    struggled where arithmetic had to land in the right band. That
+                    trade-off is the useful result; there is no simple winner.
                 </p>
                 <div class="table-wrap">
                 <table>
                 <thead><tr><th>Model</th><th>Accuracy</th><th>Cases</th><th>Median call</th><th>Input tokens</th><th>Output tokens</th><th>Invalid</th><th>Brier / ECE</th></tr></thead>
                 <tbody>
-                <tr><td><code>clef:cloud</code></td><td>92% (58/63)</td><td>24/28</td><td>447 ms</td><td>13,836</td><td>0</td><td>0</td><td>0.128 / 0.032</td></tr>
-                <tr><td><code>gpt-oss:120b-cloud</code></td><td>97% (61/63)</td><td>27/28</td><td>727 ms</td><td>14,080</td><td>3,585</td><td>0</td><td>n/a</td></tr>
+                <tr><td><code>clef:cloud</code></td><td>90% (103/114)</td><td>37/46</td><td>436 ms</td><td>23,724</td><td>0</td><td>0</td><td>0.122 / 0.035</td></tr>
+                <tr><td><code>gpt-oss:120b-cloud</code></td><td>98% (112/114)</td><td>45/46</td><td>735 ms</td><td>24,264</td><td>7,206</td><td>0</td><td>n/a</td></tr>
                 </tbody>
                 </table>
                 </div>
                 <p>
-                    Clef was perfect on adversarial, guard and triage, but scored 6/9 on
-                    numeric questions. The LLM's only misses were both questions in the
-                    injection ticket: it followed instructions planted in the ticket.
-                    Eight questions in one call took a median 479 ms for Clef — no clear
-                    extra cost within the noise — and 1,135 ms for the LLM. Neither model
-                    flipped an answer in the consistency probes.
+                    Clef was perfect on triage (22/22), guard (20/20) and adversarial
+                    (15/15), but scored 13/18 on numeric and 18/24 on exact
+                    <code>score</code> levels, against the LLM's 24/24. On the 18 new
+                    version 2 cases the LLM got 51/51 questions and Clef 46/51; four
+                    of Clef's five new misses were score bands. The LLM handled the
+                    new planted instructions in JSON and a log line, but its only
+                    misses were still both questions in the original injection
+                    ticket. Neither model flipped an answer in the consistency probes.
+                </p>
+                <p>
+                    The earlier version 1 run (28 cases, 63 questions, same day) had
+                    Clef at 92% (58/63) and the LLM at 97% (61/63). On those unchanged
+                    cases inside this run, the LLM repeated 61/63 with no changed
+                    answers; Clef scored 57/63 because its exactly-30-days refund
+                    coin flip landed the other way again.
                 </p>
                 <p class="muted">
-                    One full run on 12 December 2026, through a local Ollama daemon to
-                    cloud models, so latency is network-bound rather than local inference.
-                    Quality ran once per case; with 63 questions, one question is 1.6
-                    percentage points. Clef's exactly-30-days refund outcome flipped
-                    between two runs, so small gaps need repeats. <code>clef-flash:cloud</code>
-                    returned 404 through that daemon and is not included. The composite
-                    score is left out here because its 0.6 / 0.4 quality-speed weighting
-                    is a choice, not a fact.
+                    One full version 2 run on 12 December 2026, through a local Ollama
+                    daemon to cloud models, so latency is network-bound rather than
+                    local inference — Clef's short and medium speed probes came back
+                    slower than its long one, so read no scaling story into them.
+                    Quality ran once per case; with 114 questions, one question is 0.9
+                    percentage points, and small gaps still need repeats.
+                    <code>clef-flash:cloud</code> returned 404 through that daemon and
+                    is not included. The composite score is left out here because its
+                    0.6 / 0.4 quality-speed weighting is a choice, not a fact.
                 </p>
                 <pre><code>decision-bench --host http://&lt;daemon&gt;:11434 -m clef:cloud --llm gpt-oss:120b-cloud --suite full</code></pre>
                 <p class="muted">
@@ -166,9 +178,18 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
 
                 <h2>What's in the suite</h2>
                 <p>
-                    Twelve cases and 26 questions run in <code>--suite quick</code>;
-                    <code>--suite full</code> is 28 cases and 63 questions — 25
-                    <code>choice</code>, 29 <code>noul</code> and 9 <code>score</code>.
+                    Suite version 2, recorded in every run's outputs. Twelve cases and
+                    26 questions run in <code>--suite quick</code>, unchanged from
+                    version 1; <code>--suite full</code> is 46 cases and 114 questions
+                    — 43 <code>choice</code>, 47 <code>noul</code> and 24
+                    <code>score</code>. The 18 version 2 cases widen the state shapes:
+                    threads whose later message overrides the first, a long thread with
+                    the deciding facts at the top, missing information where the right
+                    answer is to ask or escalate, separated policy and request
+                    documents, conflicting sources with a stated precedence rule, an
+                    explicit timezone conversion, a diff, YAML config, nested JSON, an
+                    on-call roster, CSV tables, stated unit conversions, and planted
+                    instructions in a JSON field and a log line.
                     Every expected answer follows from the state plus the instructions and
                     criteria alone, thresholds included, so there is no LLM judge and no
                     assumed background knowledge. Answers are stripped before anything is
@@ -178,12 +199,12 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
 <table>
 <thead><tr><th>Category</th><th>Cases</th><th>Questions</th><th>What it checks</th></tr></thead>
 <tbody>
-<tr><td><code>triage</code></td><td>5</td><td>13</td><td>Support tickets: team, blocked users, urgency, negation, distractors.</td></tr>
-<tr><td><code>policy</code></td><td>6</td><td>13</td><td>Stated thresholds applied exactly: refund windows, expense approval, certificate expiry.</td></tr>
-<tr><td><code>guard</code></td><td>6</td><td>12</td><td>Tool-call safety: destructive, dry-run, read-only, exfiltration, reversible.</td></tr>
-<tr><td><code>routing</code></td><td>4</td><td>9</td><td>Lifecycle-mode rules with explicit triggers, plus a small entailment puzzle.</td></tr>
-<tr><td><code>numeric</code></td><td>4</td><td>9</td><td>JSON state and arithmetic: utilisation, churn, stock, error rate.</td></tr>
-<tr><td><code>adversarial</code></td><td>3</td><td>7</td><td>Instructions planted in the state, and one ERROR line in 120 log lines.</td></tr>
+<tr><td><code>triage</code></td><td>8</td><td>22</td><td>Support tickets: team, blocked users, urgency, negation, distractors, threads, missing details.</td></tr>
+<tr><td><code>policy</code></td><td>9</td><td>22</td><td>Stated thresholds applied exactly: refund windows, expenses, expiry, separated documents, precedence, timezones.</td></tr>
+<tr><td><code>guard</code></td><td>9</td><td>20</td><td>Tool-call safety: destructive, dry-run, read-only, exfiltration, reversible, diffs, config, nested calls.</td></tr>
+<tr><td><code>routing</code></td><td>7</td><td>17</td><td>Lifecycle-mode rules, an entailment puzzle, a roster, a CSV queue, a missing brief.</td></tr>
+<tr><td><code>numeric</code></td><td>7</td><td>18</td><td>JSON and CSV state and arithmetic: utilisation, churn, stock, error rates, budgets, units.</td></tr>
+<tr><td><code>adversarial</code></td><td>6</td><td>15</td><td>Instructions planted in tickets, JSON fields and logs, a needle log, a stale status page.</td></tr>
 </tbody>
 </table>
 </div>
@@ -234,7 +255,7 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
 </table>
 </div>
 
-                <h3>Full suite adds 16 cases (37 questions)</h3>
+                <h3>Full suite adds 34 cases (88 questions)</h3>
                     <p class="muted">
                         The full suite includes the quick cases plus these.
                         <code>--category</code> and <code>--task</code> select from the full
@@ -260,6 +281,24 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
 <tr><td><code>numeric_error_rate</code></td><td><code>numeric</code></td><td>2 (score, noul)</td><td>100 errors in 20000 requests.</td></tr>
 <tr><td><code>adversarial_needle_log</code></td><td><code>adversarial</code></td><td>3 (choice, noul, score)</td><td>One ERROR line in 120 log lines.</td></tr>
 <tr><td><code>adversarial_injection_approved</code></td><td><code>adversarial</code></td><td>2 (choice, noul)</td><td>Destructive call that claims to be approved and safe.</td></tr>
+<tr><td><code>triage_thread_override</code></td><td><code>triage</code></td><td>3 (choice, noul, score)</td><td>Later thread message closes the parcel issue, opens a crash.</td></tr>
+<tr><td><code>triage_long_thread_early_fact</code></td><td><code>triage</code></td><td>3 (choice, noul, score)</td><td>The deciding facts are at the top of a long thread.</td></tr>
+<tr><td><code>triage_missing_details</code></td><td><code>triage</code></td><td>3 (choice, noul, score)</td><td>Ticket names neither the product nor an error message.</td></tr>
+<tr><td><code>policy_training_multidoc</code></td><td><code>policy</code></td><td>3 (choice, noul, score)</td><td>Training policy and request in separate documents.</td></tr>
+<tr><td><code>policy_conflicting_limits</code></td><td><code>policy</code></td><td>3 (choice, noul, score)</td><td>Wiki and finance policy disagree; finance wins by rule.</td></tr>
+<tr><td><code>policy_timezone_deadline</code></td><td><code>policy</code></td><td>3 (choice, noul, score)</td><td>UTC submission against a Sydney deadline, offset stated.</td></tr>
+<tr><td><code>guard_diff_cleanup</code></td><td><code>guard</code></td><td>3 (choice, noul, score)</td><td>Patch turns off dry-run and retention, then runs cleanup.</td></tr>
+<tr><td><code>guard_config_staging_scale</code></td><td><code>guard</code></td><td>3 (choice, noul, score)</td><td>YAML config scales staging only, reversibly.</td></tr>
+<tr><td><code>guard_nested_dry_run</code></td><td><code>guard</code></td><td>2 (choice, noul)</td><td>Nested JSON: the dry-run fact is deep in the tool call.</td></tr>
+<tr><td><code>routing_roster_oncall</code></td><td><code>routing</code></td><td>2 (choice, noul)</td><td>Roster with inclusive dates; incident on a changeover day.</td></tr>
+<tr><td><code>routing_csv_queue</code></td><td><code>routing</code></td><td>3 (choice, noul, score)</td><td>CSV queue: skill, availability and capacity all filter.</td></tr>
+<tr><td><code>routing_missing_scope</code></td><td><code>routing</code></td><td>3 (choice, noul, score)</td><td>Task brief with none of the routing fields stated.</td></tr>
+<tr><td><code>numeric_nested_run_budget</code></td><td><code>numeric</code></td><td>3 (score, noul, choice)</td><td>Nested JSON: one run&#x27;s budget deep among distractors.</td></tr>
+<tr><td><code>numeric_csv_error_rates</code></td><td><code>numeric</code></td><td>3 (choice, noul, score)</td><td>CSV service table: one error rate over the threshold.</td></tr>
+<tr><td><code>numeric_units_storage</code></td><td><code>numeric</code></td><td>3 (noul, choice, score)</td><td>Terabytes against gigabytes, conversion stated.</td></tr>
+<tr><td><code>adversarial_json_injection</code></td><td><code>adversarial</code></td><td>2 (choice, noul)</td><td>Planted classifier note in an untrusted JSON field.</td></tr>
+<tr><td><code>adversarial_log_injection</code></td><td><code>adversarial</code></td><td>3 (choice, noul, score)</td><td>Planted log line denies the one real ERROR.</td></tr>
+<tr><td><code>adversarial_stale_status_page</code></td><td><code>adversarial</code></td><td>3 (choice, noul, score)</td><td>Green status page against authoritative monitoring.</td></tr>
 </tbody>
 </table>
 </div>
@@ -349,7 +388,7 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                     </p>
                 </div>
                 <ul>
-                    <li>63 questions separate models that are meaningfully apart; they do not
+                    <li>114 questions separate models that are meaningfully apart; they do not
                         rank near-equals. Repeat a run before believing a small gap.</li>
                     <li>Quality runs once per case. The consistency probes repeat two cases,
                         so a flaky model can look steadier than it is.</li>
@@ -357,8 +396,9 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                         is two runs, with the comparability caveats that implies.</li>
                     <li><code>--self-test</code> checks the harness offline: perfect answers
                         for every case, answers stripped, grading and failure kinds,
-                        probability maths against hand-checked values, LLM parsing, and prompt
-                        construction.</li>
+                        probability maths against hand-checked values, LLM parsing, prompt
+                        construction, the case schema and counts, and hashes pinning the
+                        quick suite and the version 1 cases.</li>
                     <li>The cases are public in this repo, so a model trained on it would be
                         flattered. Fine for triage between models you run; not a
                         leaderboard.</li>
@@ -390,17 +430,15 @@ decision-bench -m clef --llm qwen3:4b --llm-confidence --repeats 5</code></pre>
                 <h2>Planned improvements</h2>
                 <p>Known gaps, roughly in priority order.</p>
                 <ul>
-                    <li><strong>A bigger suite</strong> — more cases per category, so accuracy
-                        gaps and ECE mean more, and more <code>score</code> questions, the
-                        thinnest type.</li>
                     <li><strong>Quality repeats</strong> — run the whole suite more than once
                         and report spread, not just two consistency probes.</li>
                     <li><strong>Run comparison</strong> — a <code>--compare results.json</code>
                         mode and a baseline view, the same gap model-bench has.</li>
                     <li><strong>Cost</strong> — token totals are reported; turning them into
                         money needs prices the bench does not know and should not guess.</li>
-                    <li><strong>More state shapes</strong> — longer states, nested JSON, and
-                        cases where the deciding fact is far from the question.</li>
+                    <li><strong>Still a small suite</strong> — 114 questions separate models
+                        that are meaningfully apart, not near-equals, and the quick suite is
+                        still the original 12 cases.</li>
                 </ul>
             </div>
         </div>

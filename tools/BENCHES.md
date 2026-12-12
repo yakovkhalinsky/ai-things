@@ -117,12 +117,27 @@ escape pipes and newlines in cell text.
 `results.json` is `{"run": {...}, "results": [...]}`. Common `run` fields:
 `utc`, `host`, `python`, `platform`, `server_version`, `endpoint`,
 `ollama_env`, `argv`, `suite`, `categories`, `tasks` (the filters),
-`task_ids` (what actually ran), `speed_cases`, `repeats`, `timeout`,
+`task_ids` (what actually ran), `suite_version`, `speed_cases`, `repeats`,
+`timeout`,
 `weights`, `warnings`. Every result has at least `model`, `error`,
 `composite`, `pareto`, `composite_eligible` and `composite_note`.
 Everything else is each tool's own, and the conformance suite asserts only
 the common set. CSV missing values are blank in both, never `-`; both CSVs
 end with `composite_note` and `error`, and `pareto` is `yes`/`no`/blank.
+
+Each tool's `tasks.py` owns an integer `SUITE_VERSION`, recorded as
+`run.suite_version` in `results.json`, named in `report.md`, and carried as
+a `suite_version` CSV column (blank on an error row, like the other run
+fields there). Bump it whenever cases, tasks, questions, prompts, graders
+or answers change in a way that makes scores not directly comparable with
+an earlier run; a documentation-only change does not. The versions are per
+tool, not shared: decision-bench is 2 (version 1 was 28 cases and 63
+questions, version 2 is 46 and 114 with the quick suite unchanged), and
+model-bench is 1, the suite as it stood when the field was added. Results
+written before the field existed have no version recorded, so nothing may
+assume one for them; the conformance suite checks the field in all three
+outputs for both tools. A future `--compare` must refuse or flag a
+`suite_version` mismatch.
 
 Key names were unified in December 2026: model-bench's `ollama`/`url`/
 `labels` and decision-bench's `cases` are gone, with no compatibility

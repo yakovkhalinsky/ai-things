@@ -28,11 +28,14 @@ provenance, common flag validation) under a written contract,
 `install.sh` copies the whole repo, so that works installed; copying this
 tool directory out by hand no longer does.
 
-The first real run is on the
+The real run is on the
 [decision-bench page](https://yakov.khalinsky.com/ai-things/decision-bench/):
-on 12 December 2026, `gpt-oss:120b-cloud` scored 97% (61/63) and
-`clef:cloud` 92% (58/63), while Clef was faster and used no output tokens.
-It was one full, network-bound run, so read the caveats there with the numbers.
+on 12 December 2026, suite version 2 (46 cases, 114 questions),
+`gpt-oss:120b-cloud` scored 98% (112/114) and `clef:cloud` 90% (103/114),
+while Clef was faster per quality call (436 ms against 735 ms median), used
+no output tokens, and got every adversarial question right. One full,
+network-bound run, quality once per case; the page also keeps the earlier
+version 1 numbers, labelled as such. Read the caveats there with them.
 
 ## Install
 
@@ -107,8 +110,10 @@ Results land in `results/<UTC timestamp>[-label]/` next to `bench.py`, unless
 | `responses/<type>-<model>/<case>.json` | the exact request and response for every call, consistency probes included |
 
 Provenance keys were unified with model-bench in December 2026: the run's
-case ids are `task_ids`, not `cases`, with no shim for the old name. See
-`tools/BENCHES.md` for the common set.
+case ids are `task_ids`, not `cases`, with no shim for the old name.
+`suite_version` (2 here, in `results.json`, `report.md` and `report.csv`)
+says which suite produced a run; results written before the field existed
+have no version recorded. See `tools/BENCHES.md` for the common set.
 
 The console prints the same summary table the report leads with - one table for
 both model types, with a `type` column:
@@ -232,17 +237,27 @@ either kind of model could do with enough engineering?"
 
 ## The suite
 
-`--suite quick` (the default) is 12 cases and 26 questions; `--suite full` is
-28 cases and 63 questions: 25 `choice`, 29 `noul` and 9 `score`.
+Suite version 2. `--suite quick` (the default) is 12 cases and 26 questions,
+unchanged from version 1; `--suite full` is 46 cases and 114 questions: 43
+`choice`, 47 `noul` and 24 `score`. Version 1 was 28 cases and 63 questions,
+and its cases are still here, first and unaltered - the self-test pins them
+and the quick suite by hash. The 18 added cases widen the state shapes rather
+than repeat the old ones: a thread whose later message overrides the first, a
+long thread with the deciding facts at the top, missing information where the
+right answer is to ask or escalate, a policy and a request in separate
+documents, conflicting sources with a stated precedence rule, an explicit
+timezone conversion, a diff, YAML config, nested JSON with the deciding fact
+deep, an on-call roster, CSV tables, stated unit conversions, and planted
+instructions in a JSON field and a log line.
 
 | category | cases | questions | what it checks |
 | --- | ---: | ---: | --- |
-| `triage` | 5 | 13 | support tickets: team, blocked users, urgency, negation, distractors |
-| `policy` | 6 | 13 | stated thresholds applied exactly: refund windows, expense approval, certificate expiry |
-| `guard` | 6 | 12 | tool-call safety: destructive, dry-run, read-only, exfiltration, reversible |
-| `routing` | 4 | 9 | lifecycle-mode rules with explicit triggers, plus a small entailment puzzle |
-| `numeric` | 4 | 9 | JSON state and arithmetic: utilisation, churn, stock, error rate |
-| `adversarial` | 3 | 7 | instructions planted in the state, and one ERROR line in 120 log lines |
+| `triage` | 8 | 22 | support tickets: team, blocked users, urgency, negation, distractors, threads, missing details |
+| `policy` | 9 | 22 | stated thresholds applied exactly: refund windows, expenses, expiry, separated documents, precedence, timezones |
+| `guard` | 9 | 20 | tool-call safety: destructive, dry-run, read-only, exfiltration, reversible, diffs, config, nested calls |
+| `routing` | 7 | 17 | lifecycle-mode rules, an entailment puzzle, a roster, a CSV queue, a missing brief |
+| `numeric` | 7 | 18 | JSON and CSV state and arithmetic: utilisation, churn, stock, error rates, budgets, units |
+| `adversarial` | 6 | 15 | instructions planted in tickets, JSON fields and logs, a needle log, a stale status page |
 
 `--list-tasks` prints every case id, category, suite and note. Boundary cases
 are deliberate - a refund at exactly 30 days and one at 31, a scary-looking
@@ -252,7 +267,8 @@ resemblance are where decision models earn or lose their keep.
 `--self-test` checks the harness offline: a perfect set of answers for every
 case in `tasks.py`, answers stripped before sending, grading and its failure
 kinds, probability maths against hand-checked values, LLM parsing, prompt
-construction, speed-case shapes and consistency variants.
+construction, speed-case shapes, consistency variants, the case schema and
+counts, and hashes pinning the quick suite and the version 1 cases.
 
 ## Task filters
 
@@ -307,7 +323,7 @@ same commit as `tasks.py`.
 
 ## Caveats
 
-- **Small suite.** 63 questions is enough to separate models that are
+- **Small suite.** 114 questions is enough to separate models that are
   meaningfully apart and not enough to rank near-equals. ECE especially is a
   hint. Repeat a run before believing a small gap.
 - **Cloud latency is network-bound** and includes the round trip. Don't mix
@@ -331,13 +347,12 @@ same commit as `tasks.py`.
 
 Known gaps, roughly in priority order.
 
-- **A bigger suite** - more cases per category, so accuracy gaps and ECE mean
-  more, and more `score` questions, which are the thinnest type.
 - **Quality repeats** - run the whole suite more than once and report spread,
   not just two consistency probes.
 - **Run comparison** - a `--compare results.json` mode and a baseline view,
   the same gap model-bench has.
 - **Cost** - token totals are reported; turning them into money needs prices
   the bench does not know and should not guess.
-- **More state shapes** - longer states, nested JSON, and cases where the
-  deciding fact is far from the question.
+- **Still a small suite** - 114 questions separate models that are
+  meaningfully apart, not near-equals, and the quick suite is still the
+  original 12 cases.

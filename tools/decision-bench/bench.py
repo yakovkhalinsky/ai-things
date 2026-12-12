@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -1116,7 +1117,8 @@ def build_report(results, args, version, host, suite_tasks, warnings) -> str:
         f"- host: {host}",
         f"- endpoint: {redact_url(CLIENT.base_url)} (server version {version}; "
         f"api key {'set' if os.environ.get('OLLAMA_API_KEY') else 'unset'})",
-        f"- tasks: {len(suite_tasks)} cases, {questions} questions "
+        f"- tasks: {len(suite_tasks)} cases, {questions} questions, "
+        f"suite version {taskmod.SUITE_VERSION} "
         f"({'full' if filters else args.suite}{' filtered' if filters else ''}), "
         f"speed cases: {args.speed_cases}, repeats: {args.repeats}",
         f"- models: " + ", ".join(f"{r['model']} ({r['type']})" for r in results),
@@ -1420,6 +1422,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
             "argv": args.argv,
             "models": [{"model": r["model"], "type": r["type"]} for r in results],
             "suite": args.suite,
+            "suite_version": taskmod.SUITE_VERSION,
             "categories": args.category,
             "tasks": args.task,
             "task_ids": [t["id"] for t in suite_tasks],
@@ -1448,7 +1451,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
               "score_mae_predicted_index", "score_mae_expected", "median_quality_ms",
               "median_speed_ms", "input_tokens", "output_tokens", "invalid",
               "probability_invalid", "composite", "pareto", "params", "quant",
-              "suite", "digest", "composite_note", "error"]
+              "suite", "suite_version", "digest", "composite_note", "error"]
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(fields)
@@ -1478,7 +1481,7 @@ def write_outputs(out_dir: Path, results, args, version, host, suite_tasks, warn
                 num(r.get("composite")),
                 "" if r.get("pareto") is None else ("yes" if r["pareto"] else "no"),
                 meta.get("parameter_size") or "", meta.get("quantization") or "",
-                args.suite, meta.get("digest") or "",
+                args.suite, taskmod.SUITE_VERSION, meta.get("digest") or "",
                 r.get("composite_note") or "", "",
             ])
     return json_path, md_path, csv_path
@@ -1729,6 +1732,76 @@ def self_test() -> int:
           all(any(t["id"] == p and isinstance(t["state"], str) for t in taskmod.TASKS)
               for p in taskmod.PROBE_IDS),
           str(taskmod.PROBE_IDS))
+
+    # Suite shape: schema, counts and floors, and the version 1 cases
+    # pinned by hash. Changing a pinned case or the quick suite is a
+    # deliberate act: bump tasks.SUITE_VERSION and update the hash.
+    def _suite_hash(tasks) -> str:
+        return hashlib.sha256(json.dumps(
+            tasks, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+    def _schema_ok(task) -> bool:
+        snake = re.compile(r"[a-z][a-z0-9_]*\Z")
+        if not (snake.match(task.get("id", ""))
+                and task.get("category") in ("triage", "policy", "guard",
+                                             "routing", "numeric", "adversarial")
+                and isinstance(task.get("quick"), bool)
+                and isinstance(task.get("note"), str) and task["note"]
+                and isinstance(task.get("state"), (str, dict)) and task["state"]
+                and isinstance(task.get("questions"), dict) and task["questions"]):
+            return False
+        for name, q in task["questions"].items():
+            if not (snake.match(name) and isinstance(q.get("instructions"), str)
+                    and q["instructions"]):
+                return False
+            if q.get("type") == "choice":
+                criteria = q.get("criteria")
+                if not (isinstance(criteria, dict) and len(criteria) >= 2
+                        and all(snake.match(k) and isinstance(v, str) and v
+                                for k, v in criteria.items())
+                        and q.get("answer") in criteria):
+                    return False
+            elif q.get("type") == "score":
+                criteria = q.get("criteria")
+                if not (isinstance(criteria, list) and len(criteria) >= 2
+                        and len(set(criteria)) == len(criteria)
+                        and all(snake.match(k) for k in criteria)
+                        and q.get("answer") in criteria):
+                    return False
+            elif q.get("type") == "noul":
+                if not (isinstance(q.get("answer"), bool) and "criteria" not in q):
+                    return False
+            else:
+                return False
+        return True
+
+    check("every case fits the schema, labels snake_case, answers valid",
+          all(_schema_ok(t) for t in taskmod.TASKS)
+          and len({t["id"] for t in taskmod.TASKS}) == len(taskmod.TASKS),
+          str([t["id"] for t in taskmod.TASKS if not _schema_ok(t)]))
+    _types = {}
+    _categories = {}
+    for t in taskmod.TASKS:
+        _categories[t["category"]] = _categories.get(t["category"], 0) + 1
+        for q in t["questions"].values():
+            _types[q["type"]] = _types.get(q["type"], 0) + 1
+    check("suite version 2 counts: 46 cases, 114 questions",
+          taskmod.SUITE_VERSION == 2 and len(taskmod.TASKS) == 46
+          and sum(len(t["questions"]) for t in taskmod.TASKS) == 114
+          and _types == {"choice": 43, "noul": 47, "score": 24},
+          f"types={_types} categories={_categories}")
+    check("category and type floors",
+          len(_categories) == 6 and min(_categories.values()) >= 6
+          and _types["score"] >= 20 and _types["choice"] >= 20
+          and _types["noul"] >= 20, f"types={_types} categories={_categories}")
+    check("quick suite unchanged: 12 cases, 26 questions, same hash",
+          len(taskmod.selected("quick")) == 12
+          and sum(len(t["questions"]) for t in taskmod.selected("quick")) == 26
+          and _suite_hash(taskmod.selected("quick"))
+          == "1b6bf1a9f6c23cb0eddff04e7f86bb1aa8fd7116efd1f128c9209ce32f5215ef")
+    check("version 1 cases unchanged and still first, same hash",
+          _suite_hash(taskmod.TASKS[:28])
+          == "29e2567f611e3a25f7025be40575ba8b2b327f97eec29484be1253cb610febe3")
 
     fake = argparse.Namespace(speed_only=False, quality_only=False,
                               w_quality=0.6, w_speed=0.4)
